@@ -37,11 +37,11 @@ export function extractRoomCode(raw: string): string | null {
 
 export function buildInviteUrl(code: string): string {
   const safeCode = encodeURIComponent(code.trim().toUpperCase());
-  const origin =
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'https://ludovox.app';
-  return `${origin}/?room=${safeCode}`;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const pathname = window.location.pathname || '/';
+    return `${window.location.origin}${pathname}?room=${safeCode}`;
+  }
+  return `https://ludovox.app/?room=${safeCode}`;
 }
 
 export function buildInviteMessage(payload: InvitePayload): string {

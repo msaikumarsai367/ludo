@@ -1,12 +1,12 @@
 import type { GameDifficulty, GameMode, LobbyTable, PlayerSeat, SeatColor, VoiceSettings } from '../game/types';
 
 export const ASSETS = {
-  avatarArjun: '/src/assets/images/avatar_arjun_1798190421282.jpg',
-  avatarMaya: '/src/assets/images/avatar_maya_1798190421197.jpg',
-  avatarKiran: '/src/assets/images/avatar_kiran_1798190421245.jpg',
-  avatarZara: '/src/assets/images/avatar_zara_1798190422442.jpg',
-  avatarRohan: '/src/assets/images/avatar_rohan_1798190856476.jpg',
-  grassTableBg: '/src/assets/images/grass_table_bg_1798190422821.jpg',
+  avatarArjun: './src/assets/images/avatar_arjun_1798190421282.jpg',
+  avatarMaya: './src/assets/images/avatar_maya_1798190421197.jpg',
+  avatarKiran: './src/assets/images/avatar_kiran_1798190421245.jpg',
+  avatarZara: './src/assets/images/avatar_zara_1798190422442.jpg',
+  avatarRohan: './src/assets/images/avatar_rohan_1798190856476.jpg',
+  grassTableBg: './src/assets/images/grass_table_bg_1798190422821.jpg',
 } as const;
 
 export const SEAT_META: Record<
