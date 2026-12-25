@@ -1,0 +1,241 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile containing PII (email) accessible only by its owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown in game lobbies.",
+          "maxLength": 40
+        },
+        "handle": {
+          "type": "string",
+          "description": "Short player handle prefixed with @.",
+          "maxLength": 24
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Private Google account email (owner-only).",
+          "maxLength": 120
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Avatar image URL from Google profile.",
+          "maxLength": 300
+        },
+        "wins": {
+          "type": "number",
+          "description": "Total online matches won."
+        },
+        "matchesPlayed": {
+          "type": "number",
+          "description": "Total online matches finished."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "handle", "email", "wins", "matchesPlayed", "createdAt", "updatedAt"]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Live multiplayer Ludo match room containing non-PII seat info, board state, turn phase, and voice mode.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Short uppercase room code matching the document ID.",
+          "minLength": 3,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Friendly room title.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "UID of the room host.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostHandle": {
+          "type": "string",
+          "description": "Public handle of the host.",
+          "maxLength": 24
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the room appears in the public Online Lobbies list."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "playing", "finished"],
+          "description": "Room lifecycle state."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["classic", "2v2", "quick"],
+          "description": "Selected Ludo rule preset."
+        },
+        "playerCount": {
+          "type": "number",
+          "enum": [4, 5],
+          "description": "4 or 5 player seats."
+        },
+        "voiceMode": {
+          "type": "string",
+          "enum": ["open", "ptt"],
+          "description": "Voice communication mode."
+        },
+        "turnSeconds": {
+          "type": "number",
+          "description": "Turn timer limit in seconds."
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"],
+          "description": "Optional bot intelligence and match pace preset."
+        },
+        "currentTurn": {
+          "type": "string",
+          "enum": ["blue", "red", "green", "amber", "purple"],
+          "description": "Active seat color."
+        },
+        "diceValue": {
+          "type": "number",
+          "description": "Last rolled dice value (1-6)."
+        },
+        "phase": {
+          "type": "string",
+          "enum": ["ROLL", "MOVE", "GAME_OVER"],
+          "description": "Current game turn phase."
+        },
+        "hasRolled": {
+          "type": "boolean",
+          "description": "Whether current turn has already rolled."
+        },
+        "consecutiveSixes": {
+          "type": "number",
+          "description": "Consecutive sixes rolled in current turn."
+        },
+        "winner": {
+          "type": "string",
+          "description": "Winning seat color or empty string.",
+          "maxLength": 12
+        },
+        "lastEvent": {
+          "type": "string",
+          "description": "Short feed message for latest move or reaction.",
+          "maxLength": 140
+        },
+        "lastMoveId": {
+          "type": "number",
+          "description": "Monotonic counter triggering remote box-by-box hop animation."
+        },
+        "lastMovedSeat": {
+          "type": "string",
+          "description": "Seat that performed the last hop move.",
+          "maxLength": 12
+        },
+        "lastMovedTokenId": {
+          "type": "string",
+          "description": "Token ID that moved.",
+          "maxLength": 24
+        },
+        "lastMovedSteps": {
+          "type": "number",
+          "description": "Number of boxes hopped on the last move."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (max 5) of UIDs currently seated in the room."
+        },
+        "seats": {
+          "type": "object",
+          "description": "Public seat metadata keyed by seat color (no emails or PII)."
+        },
+        "tokens": {
+          "type": "object",
+          "description": "Map of seat color to array of 4 integer coin step positions."
+        },
+        "scores": {
+          "type": "object",
+          "description": "Map of seat color to current match score."
+        },
+        "captures": {
+          "type": "object",
+          "description": "Map of seat color to capture counts."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of room creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "code",
+        "name",
+        "hostUid",
+        "hostHandle",
+        "isPublic",
+        "status",
+        "mode",
+        "playerCount",
+        "voiceMode",
+        "turnSeconds",
+        "currentTurn",
+        "diceValue",
+        "phase",
+        "hasRolled",
+        "consecutiveSixes",
+        "winner",
+        "lastEvent",
+        "lastMoveId",
+        "lastMovedSeat",
+        "lastMovedTokenId",
+        "lastMovedSteps",
+        "memberUids",
+        "seats",
+        "tokens",
+        "scores",
+        "captures",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-private profile records containing Google email and player win statistics."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/OnlineRoom" },
+      "description": "Real-time multiplayer Ludo rooms with bounded member list (max 5) and zero PII."
+    }
+  }
+}

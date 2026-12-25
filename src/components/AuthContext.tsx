@@ -1,0 +1,255 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  handle: string;
+  email: string;
+  photoURL: string;
+  wins: number;
+  matchesPlayed: number;
+}
+
+interface AuthContextValue {
+  user: User | null;
+  profile: UserProfile | null;
+  authReady: boolean;
+  signingIn: boolean;
+  authError: string;
+  signInWithGoogle: () => Promise<boolean>;
+  signOutUser: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+function makeHandle(displayName: string, email: string): string {
+  const base = (displayName || email.split('@')[0] || 'player')
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 16);
+  return `@${base || 'player'}`;
+}
+
+function clampStr(value: string, max: number, fallback: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  return trimmed.slice(0, max);
+}
+
+function safePhotoUrl(url: string | null | undefined): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  return trimmed.length <= 300 ? trimmed : '';
+}
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const inFlightSyncRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  const syncProfile = (firebaseUser: User): Promise<void> => {
+    const uid = firebaseUser.uid;
+    const existingPromise = inFlightSyncRef.current.get(uid);
+    if (existingPromise) return existingPromise;
+
+    const displayName = clampStr(firebaseUser.displayName || 'Player', 40, 'Player');
+    const email = clampStr(firebaseUser.email || '', 120, 'player@ludovox.app');
+    const handle = clampStr(makeHandle(displayName, email), 24, '@player');
+    const photoURL = safePhotoUrl(firebaseUser.photoURL);
+
+    // If token isn't verified yet, set a local fallback without issuing a denied write
+    if (!firebaseUser.emailVerified) {
+      setProfile({ uid, displayName, handle, email, photoURL, wins: 0, matchesPlayed: 0 });
+      return Promise.resolve();
+    }
+
+    const path = `users/${uid}`;
+    const ref = doc(db, 'users', uid);
+
+    const task = (async () => {
+      let currentOp: OperationType = OperationType.GET;
+      try {
+        await firebaseUser.getIdToken();
+        const synced = await runTransaction(db, async (tx) => {
+          currentOp = OperationType.GET;
+          const snap = await tx.get(ref);
+
+          if (!snap.exists()) {
+            currentOp = OperationType.CREATE;
+            tx.set(ref, {
+              uid,
+              displayName,
+              handle,
+              email,
+              photoURL,
+              wins: 0,
+              matchesPlayed: 0,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+            return {
+              uid,
+              displayName,
+              handle,
+              email,
+              photoURL,
+              wins: 0,
+              matchesPlayed: 0,
+            };
+          }
+
+          const data = snap.data();
+          const existingWins = typeof data.wins === 'number' ? data.wins : 0;
+          const existingMatches = typeof data.matchesPlayed === 'number' ? data.matchesPlayed : 0;
+          const nextName = typeof data.displayName === 'string' ? data.displayName : displayName;
+          const nextHandle = typeof data.handle === 'string' ? data.handle : handle;
+          const nextEmail = typeof data.email === 'string' ? data.email : email;
+          const nextPhoto = typeof data.photoURL === 'string' ? data.photoURL : photoURL;
+
+          // Only update when Google profile fields actually changed and doc matches schema
+          const hasCoreFields =
+            typeof data.uid === 'string' &&
+            typeof data.email === 'string' &&
+            data.createdAt != null &&
+            typeof data.wins === 'number' &&
+            typeof data.matchesPlayed === 'number';
+
+          if (
+            hasCoreFields &&
+            (data.displayName !== displayName || (photoURL && data.photoURL !== photoURL))
+          ) {
+            currentOp = OperationType.UPDATE;
+            tx.update(ref, {
+              displayName,
+              photoURL,
+              updatedAt: serverTimestamp(),
+            });
+            return {
+              uid,
+              displayName,
+              handle: nextHandle,
+              email: nextEmail,
+              photoURL,
+              wins: existingWins,
+              matchesPlayed: existingMatches,
+            };
+          }
+
+          return {
+            uid,
+            displayName: nextName,
+            handle: nextHandle,
+            email: nextEmail,
+            photoURL: nextPhoto,
+            wins: existingWins,
+            matchesPlayed: existingMatches,
+          };
+        });
+
+        if (auth.currentUser?.uid === uid) {
+          setProfile(synced);
+        }
+      } catch (err) {
+        console.warn('Profile sync warning:', err);
+        if (auth.currentUser?.uid === uid) {
+          setProfile((prev) =>
+            prev ?? { uid, displayName, handle, email, photoURL, wins: 0, matchesPlayed: 0 }
+          );
+        }
+        handleFirestoreError(err, currentOp, path);
+      } finally {
+        inFlightSyncRef.current.delete(uid);
+      }
+    })();
+
+    inFlightSyncRef.current.set(uid, task);
+    return task;
+  };
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        syncProfile(nextUser).catch(() => {});
+      } else {
+        setProfile(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const signInWithGoogle = async (): Promise<boolean> => {
+    setAuthError('');
+    setSigningIn(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      if (result.user) {
+        await syncProfile(result.user).catch(() => {});
+      }
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to sign in with Google right now.';
+      if (msg.includes('popup-closed-by-user')) {
+        setAuthError('Sign-in cancelled.');
+      } else if (msg.includes('popup-blocked')) {
+        setAuthError('Popup was blocked. Please allow popups and try again.');
+      } else {
+        setAuthError('Google sign-in failed. Please try again.');
+      }
+      return false;
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const signOutUser = async () => {
+    setAuthError('');
+    await signOut(auth);
+    setProfile(null);
+  };
+
+  const refreshProfile = async () => {
+    if (auth.currentUser) {
+      await syncProfile(auth.currentUser).catch(() => {});
+    }
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        profile,
+        authReady,
+        signingIn,
+        authError,
+        signInWithGoogle,
+        signOutUser,
+        refreshProfile,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}

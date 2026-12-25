@@ -1,0 +1,6 @@
+{
+  "name": "LudoVox",
+  "description": "Play classic, 2v2, and quick-rush Ludo online with live voice rooms, open-mic or push-to-talk tables, and instant friend codes.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

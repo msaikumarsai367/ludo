@@ -1,0 +1,430 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Game Board (Nature) — LudoVox</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="b07ee0abb4663294===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'seat-red': '#B91C1C',
+        'seat-red-tint': '#FEE2E2',
+        'seat-green': '#15803D',
+        'seat-green-tint': '#DCFCE7',
+        'seat-amber': '#B45309',
+        'seat-amber-tint': '#FEF3C7',
+        'seat-blue': '#1D4ED8',
+        'seat-blue-tint': '#DBEAFE',
+        'voice-live': '#11803A',
+        'voice-live-tint': '#DCFCE7',
+        'light-primary': '#0037B0',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1D4ED8',
+        'light-on-primary-container': '#FFFFFF',
+        'light-secondary': '#904D00',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#FE932C',
+        'light-on-secondary-container': '#3C1C00',
+        'light-tertiary': '#7F2500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F7FAFE',
+        'light-on-background': '#181C1F',
+        'light-surface': '#F7FAFE',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F1F4F8',
+        'light-surface-container': '#EBEEF2',
+        'light-surface-container-high': '#E5E8EC',
+        'light-surface-container-highest': '#E0E3E7',
+        'light-on-surface': '#181C1F',
+        'light-surface-variant': '#E0E1F4',
+        'light-on-surface-variant': '#434655',
+        'light-outline': '#747686',
+        'light-outline-variant': '#C4C5D7',
+        'light-inverse-surface': '#2D3134',
+        'light-inverse-on-surface': '#EEF1F5',
+        'dark-primary': '#B7C4FF',
+        'dark-on-primary': '#002682',
+        'dark-primary-container': '#1D4ED8',
+        'dark-on-primary-container': '#CAD3FF',
+        'dark-secondary': '#FFB77D',
+        'dark-on-secondary': '#4D2600',
+        'dark-secondary-container': '#D97707',
+        'dark-on-secondary-container': '#3C1C00',
+        'dark-tertiary': '#FFB59C',
+        'dark-on-tertiary': '#5C1900',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#101417',
+        'dark-on-background': '#E0E3E7',
+        'dark-surface': '#101417',
+        'dark-surface-container-lowest': '#0B0F12',
+        'dark-surface-container-low': '#181C1F',
+        'dark-surface-container': '#1C2023',
+        'dark-surface-container-high': '#262A2E',
+        'dark-surface-container-highest': '#313538',
+        'dark-on-surface': '#E0E3E7',
+        'dark-surface-variant': '#434655',
+        'dark-on-surface-variant': '#C4C5D7',
+        'dark-outline': '#8E90A0',
+        'dark-outline-variant': '#434655',
+        'dark-inverse-surface': '#E0E3E7',
+        'dark-inverse-on-surface': '#2D3134',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '16px',
+        'lg': '20px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Bricolage Grotesque"', 'sans-serif'],
+        'headline': ['"Bricolage Grotesque"', 'sans-serif'],
+        'title': ['"Bricolage Grotesque"', 'sans-serif'],
+        'body': ['"DM Sans"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"IBM Plex Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '40px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.5px', fontWeight: '800' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-md': ['17px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '700' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '500' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '700' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-md': ['14px', { lineHeight: '18px', letterSpacing: '0.5px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.4px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '200ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; } [hidden] { display: none !important; }</style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased">
+  <div class="relative min-h-screen max-w-[390px] mx-auto flex flex-col justify-between pb-gutter-lg overflow-hidden">
+
+    <!-- Lush Meadow Tabletop Background -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrAguachi_kqLzf-qAdXF3LOrk_2HVRoIinNzYtLQncF_1IxKAoxEJfbYswV8wZZcB8UvsWcOIg446paZHrPZS8LTZnC2zv9dW0oCayDSY2FcV5rOg3W7YQws069pZcKlpfCS_sIWX0dX_Yc8aOoL2cxpjgsN5CxDCljboI2Noy1weuxS-qvsbrE_n0YgPnCMHkxc_qS5fGHCENZsv8fz6eYz_LQU0i0JbQzqvLHMDXASYTjS3qjU-A" alt aria-hidden="true" class="absolute inset-0 w-full h-full object-cover pointer-events-none" data-stitch-original-src="7a7d1700e5cad6c2===../../images/grass_table_bg.jpg">
+    <div aria-hidden="true" class="absolute inset-0 bg-dark-surface/45 pointer-events-none"></div>
+
+    <!-- Top Match Header -->
+    <header class="relative z-10 px-page-margin pt-gutter-md pb-gutter-xs flex items-center justify-between gap-gutter-sm">
+      <a href="../home-quick-match/HomeQuickMatch.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Leave table" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-dark-surface-container-high text-dark-on-surface border-2 border-light-secondary-container shadow-[0_2px_0_0_rgba(0,0,0,0.4)]">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">arrow_back</span>
+      </a>
+
+      <div class="flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-high border-2 border-light-secondary-container shadow-[0_2px_0_0_rgba(0,0,0,0.35)]">
+        <span class="w-2.5 h-2.5 rounded-full bg-voice-live" aria-hidden="true"></span>
+        <span class="font-display text-title-md text-dark-on-surface" data-design-text-token="title-md">LudoVox</span>
+        <span class="font-mono text-mono-sm text-dark-secondary tabular-nums" data-design-text-token="mono-sm">VOX-842</span>
+      </div>
+
+      <button id="speaker-toggle" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Toggle table audio" class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-dark-surface-container-high text-dark-on-surface border-2 border-light-secondary-container shadow-[0_2px_0_0_rgba(0,0,0,0.4)]">
+        <span class="material-symbols-outlined text-[20px]" aria-hidden="true">volume_up</span>
+      </button>
+    </header>
+
+    <!-- Main Board Area -->
+    <main class="relative z-10 px-page-margin flex-1 flex flex-col justify-center gap-gutter-md">
+
+      <!-- Top Wooden-Ring Player Seats (Red & Green) -->
+      <div class="flex items-end justify-between gap-gutter-md">
+        <!-- Red Seat -->
+        <div class="flex items-center gap-gutter-sm">
+          <div class="relative p-1 rounded-full bg-light-secondary border-2 border-light-secondary-container shadow-[0_3px_0_0_rgba(0,0,0,0.4)] shrink-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrBmPrhaspMlBhYU0xQCir_RxiLcpDDnxzRtV9HG2mVGGPqafeMZGIJYOtfd9ekrIg_tyW8yEjky_V1vF_eD8o0Qk-vG1PsUYgQxy_LoxUC42OZxUDO3T_wnmwTCtQYWuQawVcKWysnQKxcsfq-ZOpSN-VRa6EfBoLsxfK7vbeGsyYP6Ged05l-YPIFrDLo38jWH-17Dp25cKaowRjwvbvhrMTt61w7cX2y42i0HX938_kjnsPs" alt="Maya" class="w-12 h-12 rounded-full border-2 border-seat-red object-cover" data-stitch-original-src="d6b68c8381310a47===../../images/avatar_maya.jpg">
+            <span class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-voice-live text-light-on-primary border-2 border-dark-surface flex items-center justify-center" aria-label="Speaking">
+              <span class="material-symbols-outlined text-[11px]" aria-hidden="true">graphic_eq</span>
+            </span>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-label text-label-sm text-dark-on-surface bg-dark-surface-container-high/90 px-gutter-sm py-0.5 rounded-full" data-design-text-token="label-sm">@maya_k</span>
+            <span class="font-mono text-mono-sm text-dark-secondary px-gutter-sm tabular-nums" data-design-text-token="mono-sm">2,750</span>
+          </div>
+        </div>
+
+        <!-- Green Seat -->
+        <div class="flex items-center gap-gutter-sm text-right">
+          <div class="flex flex-col items-end">
+            <span class="font-label text-label-sm text-dark-on-surface bg-dark-surface-container-high/90 px-gutter-sm py-0.5 rounded-full" data-design-text-token="label-sm">@kiran_plays</span>
+            <span class="font-mono text-mono-sm text-dark-secondary px-gutter-sm tabular-nums" data-design-text-token="mono-sm">4,235</span>
+          </div>
+          <div class="relative p-1 rounded-full bg-light-secondary border-2 border-light-secondary-container shadow-[0_3px_0_0_rgba(0,0,0,0.4)] shrink-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAO7qZHeSEudb2vrDkqtB1YwpT6kCDOVZga402pb-bU7nv7JQzeZgfxH19GNsXg-P_-2pzI069OHNHeDv5xXTvGKqIBqKwNvqrddH4alW9u4gDWNEXtjnXVIV_v2jqGcoaapjdDYGB71tg8k0xSqr6r34Di-cgf86V_Lc1iigCM9JFO0MRwyWTpItnVHC7ieuWUksk--QXLxUfTtTlgGjOFU9O6M6YDRe2LR7vGLbq7QbO-Zgs" alt="Kiran" class="w-12 h-12 rounded-full border-2 border-seat-green object-cover" data-stitch-original-src="2bf2e076dede3819===../../images/avatar_kiran.jpg">
+            <span class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-dark-surface-container-highest text-dark-on-surface-variant border-2 border-dark-surface flex items-center justify-center" aria-label="Muted">
+              <span class="material-symbols-outlined text-[11px]" aria-hidden="true">mic_off</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 15x15 Botanical Tabletop Ludo Board -->
+      <section aria-label="Ludo game board" class="p-gutter-sm rounded-xl bg-light-secondary border-2 border-light-secondary-container shadow-[0_6px_0_0_rgba(0,0,0,0.45)]">
+        <div id="ludo-board" class="relative grid grid-cols-15 gap-0 bg-seat-amber-tint border-2 border-light-on-surface rounded-md overflow-hidden aspect-square">
+          <!-- Populated cleanly via inline script -->
+        </div>
+      </section>
+
+      <!-- Bottom Wooden-Ring Player Seats (Blue You Active & Amber) -->
+      <div class="flex items-start justify-between gap-gutter-md">
+        <!-- Blue Seat (You - Active Turn + Voice Bubble) -->
+        <div class="flex items-center gap-gutter-sm">
+          <div class="relative p-1 rounded-full bg-voice-live border-2 border-light-surface-container-lowest shadow-[0_3px_0_0_rgba(0,0,0,0.4)] shrink-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrC8zRRNCvLE9tDF5YD6AoeIKWzDPNurmgVQOQva1vtXFVv6zaYEfRaQLTccIW6OFvHSig8egVA0z1gLQF0csiBFBO5z6_v8dXZhnKGBu8A1mrV_eV9rrPIBCCN7GVZ3UACefKcUm0O1et2F0xD6z7r3jcm2utBH3wyBe1rrp_OQY8gm9bAVokrCg1cu_prCMfcZOMSTRmhfcLQskX6cuvMPXQdJDqe_EtjMzlmSzXhepmk0YAAI" alt="Arjun" class="w-12 h-12 rounded-full border-2 border-seat-blue object-cover" data-stitch-original-src="ab00b127cd5e6620===../../images/avatar_arjun.jpg">
+            <span class="absolute -top-2 -right-2 px-1.5 py-0.5 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-on-surface font-label text-label-sm shadow-sm" data-design-text-token="label-sm">...</span>
+          </div>
+          <div class="flex flex-col">
+            <span class="font-label text-label-sm text-dark-on-surface bg-light-primary px-gutter-sm py-0.5 rounded-full" data-design-text-token="label-sm">You · Turn</span>
+            <span id="turn-timer" class="font-mono text-mono-sm text-dark-on-surface px-gutter-sm tabular-nums" data-design-text-token="mono-sm">00:14</span>
+          </div>
+        </div>
+
+        <!-- Amber Seat -->
+        <div class="flex items-center gap-gutter-sm text-right">
+          <div class="flex flex-col items-end">
+            <span class="font-label text-label-sm text-dark-on-surface bg-dark-surface-container-high/90 px-gutter-sm py-0.5 rounded-full" data-design-text-token="label-sm">@zara_m</span>
+            <span class="font-mono text-mono-sm text-dark-secondary px-gutter-sm tabular-nums" data-design-text-token="mono-sm">8,830</span>
+          </div>
+          <div class="relative p-1 rounded-full bg-light-secondary border-2 border-light-secondary-container shadow-[0_3px_0_0_rgba(0,0,0,0.4)] shrink-0">
+            <img src="https://lh3.googleusercontent.com/aida/ALJJyrAtk36c7IUjuckmGFwJUp-MpKrKbCH8tPb93VMlibv2NWpiRO7KorMfzpQCrlUYfwIUu7XjFRayQLUPHi5TwyWI8uW7bO_rV45Vqzni6ZTmBqKBS6IZ2PURzMQrASozNmzSuspuNwsfT80Za8eZ8FpDsfK8-hK1jy0kjodhs_fkddOqS92YomDXi_5jUd4CTcROHGnzm0NPSwUNTH37mpXAMMdQZZZiiu6_oVAfqYBBnH6H_W4" alt="Zara" class="w-12 h-12 rounded-full border-2 border-seat-amber object-cover" data-stitch-original-src="5eb77a4898f7e47a===../../images/avatar_zara.jpg">
+            <span class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-voice-live text-light-on-primary border-2 border-dark-surface flex items-center justify-center" aria-label="Speaking">
+              <span class="material-symbols-outlined text-[11px]" aria-hidden="true">graphic_eq</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Voice Toast + Quick Reactions -->
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <span id="voice-toast" class="font-label text-label-sm text-dark-on-surface bg-dark-surface-container-high/90 px-gutter-md py-gutter-xs rounded-full" data-design-text-token="label-sm">Maya: &#34;Don&#39;t roll a 6!&#34;</span>
+        <div class="flex items-center gap-gutter-xs">
+          <button type="button" data-reaction="Nice Roll!" class="reaction-chip px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-high border border-light-secondary-container font-label text-label-sm text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <span data-design-text-token="label-sm">Nice Roll!</span>
+          </button>
+          <button type="button" data-reaction="Safe!" class="reaction-chip px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-high border border-light-secondary-container font-label text-label-sm text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <span data-design-text-token="label-sm">Safe!</span>
+          </button>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- Bottom Wooden Voice & Dice Dock -->
+    <footer class="relative z-10 px-page-margin pt-gutter-sm">
+      <div class="p-gutter-md rounded-xl bg-dark-surface-container-high border-2 border-light-secondary-container shadow-[0_4px_0_0_rgba(0,0,0,0.4)] flex items-center justify-between gap-gutter-md">
+        <!-- Dual Mic Control -->
+        <button id="mic-mode-btn" type="button" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-voice-live text-light-on-primary border-[1.5px] border-light-surface-container-lowest">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mic</span>
+          <span id="mic-mode-label" class="font-label text-label-sm" data-design-text-token="label-sm">Open Mic</span>
+        </button>
+
+        <!-- Tactile Roll Dice Button -->
+        <button id="roll-dice-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="flex-1 inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-light-secondary-container text-light-on-secondary-container border-2 border-light-surface-container-lowest shadow-[0_3px_0_0_rgba(0,0,0,0.35)] active:translate-y-[2px] active:shadow-none transition-transform duration-state-change ease-state-change">
+          <span id="dice-value" class="w-7 h-7 rounded-sm bg-light-surface-container-lowest text-light-on-surface font-mono text-mono-md flex items-center justify-center tabular-nums" data-design-text-token="mono-md">6</span>
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Roll Dice</span>
+        </button>
+      </div>
+    </footer>
+
+  </div>
+
+  <script>
+    (function () {
+      var board = document.getElementById('ludo-board');
+      board.style.gridTemplateColumns = 'repeat(15, minmax(0, 1fr))';
+      board.style.gridTemplateRows = 'repeat(15, minmax(0, 1fr))';
+
+      function makeTokenSvg(fillHex) {
+        return '<svg viewBox="0 0 32 32" class="w-4/5 h-4/5 drop-shadow-[0_2px_0_rgba(0,0,0,0.35)]" aria-hidden="true">' +
+          '<circle cx="16" cy="16" r="14" fill="' + fillHex + '" stroke="#181C1F" stroke-width="2"/>' +
+          '<ellipse cx="12" cy="10" rx="4" ry="2.2" fill="#FFFFFF" opacity="0.45"/>' +
+          '<circle cx="11.5" cy="15.5" r="2" fill="#181C1F"/>' +
+          '<circle cx="20.5" cy="15.5" r="2" fill="#181C1F"/>' +
+          '<circle cx="11" cy="14.8" r="0.7" fill="#FFFFFF"/>' +
+          '<circle cx="20" cy="14.8" r="0.7" fill="#FFFFFF"/>' +
+          '<path d="M12.5 20 Q16 23 19.5 20" fill="none" stroke="#181C1F" stroke-width="1.8" stroke-linecap="round"/>' +
+        '</svg>';
+      }
+
+      function makeYard(bgClass, fillHex, tokensCount, rowStart, colStart) {
+        var yard = document.createElement('div');
+        yard.style.gridRow = rowStart + ' / span 6';
+        yard.style.gridColumn = colStart + ' / span 6';
+        yard.className = bgClass + ' p-2.5 flex items-center justify-center border border-light-on-surface';
+        var inner = document.createElement('div');
+        inner.className = 'w-full h-full rounded-lg bg-seat-amber-tint border-2 border-light-on-surface grid grid-cols-2 gap-1.5 p-2 place-items-center';
+        for (var i = 0; i < 4; i++) {
+          var pad = document.createElement('div');
+          pad.className = 'w-full h-full rounded-full flex items-center justify-center';
+          if (i < tokensCount) {
+            pad.innerHTML = makeTokenSvg(fillHex);
+          }
+          inner.appendChild(pad);
+        }
+        yard.appendChild(inner);
+        return yard;
+      }
+
+      // 4 Corner Yards
+      board.appendChild(makeYard('bg-seat-red', '#DC2626', 3, 1, 1));
+      board.appendChild(makeYard('bg-seat-green', '#16A34A', 3, 1, 10));
+      board.appendChild(makeYard('bg-seat-blue', '#0284C7', 2, 10, 1));
+      board.appendChild(makeYard('bg-seat-amber', '#EAB308', 3, 10, 10));
+
+      // Center 3x3 Home Finish
+      var center = document.createElement('div');
+      center.style.gridRow = '7 / span 3';
+      center.style.gridColumn = '7 / span 3';
+      center.className = 'relative border border-light-on-surface overflow-hidden';
+      center.innerHTML =
+        '<svg viewBox="0 0 100 100" class="w-full h-full block" aria-hidden="true">' +
+          '<polygon points="0,0 100,0 50,50" fill="#15803D" stroke="#181C1F" stroke-width="2"/>' +
+          '<polygon points="100,0 100,100 50,50" fill="#D97706" stroke="#181C1F" stroke-width="2"/>' +
+          '<polygon points="0,100 100,100 50,50" fill="#0284C7" stroke="#181C1F" stroke-width="2"/>' +
+          '<polygon points="0,0 0,100 50,50" fill="#B91C1C" stroke="#181C1F" stroke-width="2"/>' +
+        '</svg>';
+      board.appendChild(center);
+
+      var starSpots = { '6,1': 1, '2,6': 1, '1,8': 1, '6,12': 1, '8,13': 1, '12,8': 1, '13,6': 1, '8,2': 1 };
+
+      // Cross Track Cells
+      for (var r = 0; r < 15; r++) {
+        for (var c = 0; c < 15; c++) {
+          var inCorner = (r < 6 && c < 6) || (r < 6 && c > 8) || (r > 8 && c < 6) || (r > 8 && c > 8);
+          var inCenter = (r >= 6 && r <= 8 && c >= 6 && c <= 8);
+          if (inCorner || inCenter) continue;
+
+          var cell = document.createElement('div');
+          cell.style.gridRow = String(r + 1);
+          cell.style.gridColumn = String(c + 1);
+          cell.className = 'flex items-center justify-center relative border-r border-b border-light-on-surface/40 ';
+
+          if (r === 7 && c >= 1 && c <= 5) {
+            cell.className += 'bg-seat-red';
+          } else if (c === 7 && r >= 1 && r <= 5) {
+            cell.className += 'bg-seat-green';
+          } else if (r === 7 && c >= 9 && c <= 13) {
+            cell.className += 'bg-seat-amber';
+          } else if (c === 7 && r >= 9 && r <= 13) {
+            cell.className += 'bg-seat-blue';
+          } else if (r === 6 && c === 1) {
+            cell.className += 'bg-seat-red text-light-on-primary';
+          } else if (r === 1 && c === 8) {
+            cell.className += 'bg-seat-green text-light-on-primary';
+          } else if (r === 8 && c === 13) {
+            cell.className += 'bg-seat-amber text-light-on-primary';
+          } else if (r === 13 && c === 6) {
+            cell.className += 'bg-seat-blue text-light-on-primary';
+          } else {
+            cell.className += 'bg-seat-amber-tint text-light-on-surface';
+          }
+
+          if (starSpots[r + ',' + c]) {
+            cell.innerHTML = '<span class="material-symbols-outlined text-[12px]" aria-hidden="true">star</span>';
+          } else if (r === 7 && c === 0) {
+            cell.innerHTML = '<span class="material-symbols-outlined text-[12px] text-seat-red" aria-hidden="true">arrow_forward</span>';
+          } else if (r === 0 && c === 7) {
+            cell.innerHTML = '<span class="material-symbols-outlined text-[12px] text-seat-green" aria-hidden="true">arrow_downward</span>';
+          } else if (r === 7 && c === 14) {
+            cell.innerHTML = '<span class="material-symbols-outlined text-[12px] text-seat-amber" aria-hidden="true">arrow_back</span>';
+          } else if (r === 14 && c === 7) {
+            cell.innerHTML = '<span class="material-symbols-outlined text-[12px] text-seat-blue" aria-hidden="true">arrow_upward</span>';
+          }
+
+          // Active expressive tokens on track
+          if (r === 0 && c === 7) {
+            cell.innerHTML = makeTokenSvg('#DC2626');
+          } else if (r === 6 && c === 3) {
+            cell.innerHTML = makeTokenSvg('#0284C7');
+          } else if (r === 6 && c === 12) {
+            cell.innerHTML = makeTokenSvg('#16A34A');
+          } else if (r === 13 && c === 6) {
+            cell.innerHTML = makeTokenSvg('#0284C7');
+          } else if (r === 14 && c === 8) {
+            cell.innerHTML = makeTokenSvg('#EAB308');
+          }
+
+          board.appendChild(cell);
+        }
+      }
+
+      // Interactive Roll Dice
+      var diceEl = document.getElementById('dice-value');
+      var rollBtn = document.getElementById('roll-dice-btn');
+      var toastEl = document.getElementById('voice-toast');
+      rollBtn.addEventListener('click', function () {
+        var val = Math.floor(Math.random() * 6) + 1;
+        diceEl.textContent = String(val);
+        toastEl.textContent = 'You rolled a ' + val + '!';
+      });
+
+      // Interactive Mic Mode Toggle
+      var micBtn = document.getElementById('mic-mode-btn');
+      var micLabel = document.getElementById('mic-mode-label');
+      var isOpenMic = true;
+      micBtn.addEventListener('click', function () {
+        isOpenMic = !isOpenMic;
+        if (isOpenMic) {
+          micLabel.textContent = 'Open Mic';
+          micBtn.className = 'inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-voice-live text-light-on-primary border-[1.5px] border-light-surface-container-lowest';
+        } else {
+          micLabel.textContent = 'Hold to Talk';
+          micBtn.className = 'inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded-full bg-light-secondary text-light-on-secondary border-[1.5px] border-light-surface-container-lowest';
+        }
+      });
+
+      // Quick Reactions
+      var chips = document.querySelectorAll('.reaction-chip');
+      chips.forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          toastEl.textContent = 'You: "' + chip.getAttribute('data-reaction') + '"';
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>
