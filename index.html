@@ -24,7 +24,56 @@
     />
   </head>
   <body class="bg-light-surface text-light-on-surface font-body antialiased selection:bg-seat-blue-tint selection:text-light-primary">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#F7FAFE;color:#181C1F;font-family:system-ui,-apple-system,sans-serif;text-align:center">
+        <div>
+          <p style="font-size:22px;font-weight:800;margin:0 0 8px;color:#0037B0">LudoVox</p>
+          <p id="lv-boot-msg" style="font-size:14px;color:#434655;margin:0 0 16px">Loading your game table...</p>
+          <button id="lv-reload-btn" type="button" style="display:none;min-height:42px;padding:0 20px;border-radius:9999px;border:none;background:#0037B0;color:#fff;font-size:14px;font-weight:700;cursor:pointer">Refresh &amp; Clear Cache</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var shown = false;
+        function showBootError(msg) {
+          if (shown) return;
+          var root = document.getElementById('root');
+          var label = document.getElementById('lv-boot-msg');
+          var btn = document.getElementById('lv-reload-btn');
+          if (!root || !label || !btn) return;
+          shown = true;
+          label.textContent = msg;
+          btn.style.display = 'inline-block';
+          btn.onclick = function () {
+            if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+              navigator.serviceWorker.getRegistrations().then(function (regs) {
+                return Promise.all(regs.map(function (r) { return r.unregister(); }));
+              }).finally(function () {
+                if ('caches' in window) {
+                  caches.keys().then(function (keys) {
+                    return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                  }).finally(function () { location.reload(); });
+                } else {
+                  location.reload();
+                }
+              });
+            } else {
+              location.reload();
+            }
+          };
+        }
+        window.addEventListener('error', function (e) {
+          var detail = (e && e.message) ? ' (' + e.message.slice(0, 90) + ')' : '';
+          showBootError('Could not start LudoVox' + detail);
+        }, true);
+        setTimeout(function () {
+          if (document.getElementById('lv-boot-msg')) {
+            showBootError('Still loading — tap below to clear an old cache and refresh.');
+          }
+        }, 7000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
