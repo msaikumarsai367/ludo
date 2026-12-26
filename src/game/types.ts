@@ -1,4 +1,4 @@
-export type Screen = 'home' | 'lobbies' | 'room' | 'board';
+export type Screen = 'home' | 'friends' | 'room' | 'board';
 
 export type VoiceMode = 'open' | 'ptt';
 

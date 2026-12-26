@@ -1,30 +1,32 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { useAuth } from './components/AuthContext';
+import { FriendsScreen } from './components/FriendsScreen';
 import { GameBoardScreen } from './components/GameBoardScreen';
 import { HomeScreen } from './components/HomeScreen';
-import { LobbiesScreen } from './components/LobbiesScreen';
 import { RoomScreen } from './components/RoomScreen';
 import {
   DEFAULT_SEATS,
   DEFAULT_VOICE_SETTINGS,
   DIFFICULTY_META,
   generateRoomCode,
-  INITIAL_LOBBIES,
-  MODE_LABELS,
 } from './data/assets';
 import {
-  addBotToOnlineRoom,
+  addFriendByCode,
+  removeFriend,
+  subscribeMyFriends,
+  type FriendEntry,
+} from './game/friendsService';
+import {
   createOnlineRoom,
   joinOnlineRoomByCode,
-  onlineDocToLobbyTable,
   onlineDocToRoomConfig,
+  passOfflineTurn,
   pushOnlineMove,
   recordMatchOutcome,
   sanitizeRoomCode,
   startOnlineMatch,
   subscribeOnlineRoom,
-  subscribePublicLobbies,
   updateOnlineDifficulty,
   updateOnlineRoomConfig,
   type OnlineRoomDoc,
@@ -36,7 +38,6 @@ import { extractRoomCode } from './utils/invite';
 import type {
   GameDifficulty,
   GameMode,
-  LobbyTable,
   LudoGameState,
   PlayerCount,
   RoomConfig,
@@ -63,7 +64,7 @@ function createLocalRoom(
     playerCount,
     voiceMode,
     difficulty,
-    turnSeconds: DIFFICULTY_META[difficulty].turnSeconds,
+    turnSeconds: difficulty === 'hard' ? 15 : 20,
     seats: DEFAULT_SEATS.map((s) => ({
       ...s,
       isEmpty: fillAllSeats ? false : s.isEmpty,
@@ -96,15 +97,11 @@ export default function App() {
   const [micStatus, setMicStatus] = useState<MicStatus>('idle');
   const [micLevel, setMicLevel] = useState(0);
   const [voiceSnap, setVoiceSnap] = useState<VoiceRoomSnapshot>(() => voiceRoomManager.getSnapshot());
-  const [lobbies, setLobbies] = useState<LobbyTable[]>(INITIAL_LOBBIES);
-  const [onlineDocs, setOnlineDocs] = useState<OnlineRoomDoc[]>([]);
-  const [lobbyInitialFilter, setLobbyInitialFilter] = useState<
-    'all' | '4p' | '5p' | 'open' | 'ptt' | 'quick'
-  >('all');
+  const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [room, setRoom] = useState<RoomConfig>(() =>
-    createLocalRoom('VOX-842', 'Midnight Chai Table', 'classic', 4, 'open', loadSavedDifficulty(), false)
+    createLocalRoom(generateRoomCode(), 'Friends Voice Room', 'classic', 4, 'open', loadSavedDifficulty(), false)
   );
-  const [boardPreset, setBoardPreset] = useState<'fresh' | 'midmatch'>('midmatch');
+  const [boardPreset, setBoardPreset] = useState<'fresh' | 'midmatch'>('fresh');
   const [activeOnlineCode, setActiveOnlineCode] = useState<string | null>(null);
   const [onlineDoc, setOnlineDoc] = useState<OnlineRoomDoc | null>(null);
   const [mySeat, setMySeat] = useState<SeatColor>('blue');
@@ -112,6 +109,7 @@ export default function App() {
   const [invitedCode, setInvitedCode] = useState<string | null>(null);
 
   const pendingInviteRef = useRef<string | null>(null);
+  const autoMicAttemptedRef = useRef<string | null>(null);
 
   const clearUrlInvite = useCallback(() => {
     setInvitedCode(null);
@@ -138,7 +136,7 @@ export default function App() {
     }
   }, []);
 
-  // Subscribe to real-time HD Voice engine meter, stream, and WebRTC voice room state
+  // Subscribe to real-time HD Voice engine meter, stream, and WebRTC mesh room state
   useEffect(() => {
     const unsubLevel = voiceEngine.subscribe((level, status) => {
       setMicLevel(level);
@@ -159,33 +157,47 @@ export default function App() {
     };
   }, []);
 
-  // Join / update real WebRTC peer-to-peer voice room whenever onlineDoc members change
+  // Join / update real full-mesh WebRTC voice room for ALL seated members (including host!)
+  const memberKey = onlineDoc?.memberUids?.join(',') ?? '';
   useEffect(() => {
     if (isVerifiedOnlineUser && user?.uid && onlineDoc && (screen === 'room' || screen === 'board')) {
       voiceRoomManager.joinRoom(onlineDoc.code, user.uid, onlineDoc.memberUids);
+      // Automatically turn mic ON once when entering an open-mic online room
+      const attemptKey = `${onlineDoc.code}-${user.uid}`;
+      if (
+        onlineDoc.voiceMode === 'open' &&
+        autoMicAttemptedRef.current !== attemptKey &&
+        voiceEngine.getStatus() === 'idle'
+      ) {
+        autoMicAttemptedRef.current = attemptKey;
+        voiceEngine.setMuted(false);
+        voiceEngine.start(voiceSettings).catch(() => {});
+      }
     } else {
+      autoMicAttemptedRef.current = null;
       voiceRoomManager.leaveRoom();
     }
-  }, [isVerifiedOnlineUser, user?.uid, onlineDoc?.code, onlineDoc?.memberUids, screen]);
+  }, [isVerifiedOnlineUser, user?.uid, onlineDoc?.code, onlineDoc?.voiceMode, memberKey, screen]);
 
-  // Sync audio master volume slider for both sound effects and live friend voice
+  // Sync audio master volume slider for both sound effects and live voice chat
   useEffect(() => {
     sound.setVolume(voiceSettings.outputVolume);
     voiceRoomManager.setOutputVolume(voiceSettings.outputVolume);
   }, [voiceSettings.outputVolume]);
 
-  // Subscribe to public Firestore lobbies only when authenticated & verified
+  // Subscribe to the current user's personal Firestore friends list
   useEffect(() => {
-    if (!isVerifiedOnlineUser) {
-      setOnlineDocs([]);
+    if (!isVerifiedOnlineUser || !user?.uid) {
+      setFriends([]);
       return;
     }
-    const unsub = subscribePublicLobbies(
-      (docs) => setOnlineDocs(docs),
-      (err) => console.warn('Public lobbies listener error:', err)
+    const unsub = subscribeMyFriends(
+      user.uid,
+      (list) => setFriends(list),
+      (err) => console.warn('Friends listener error:', err)
     );
     return () => unsub();
-  }, [isVerifiedOnlineUser]);
+  }, [isVerifiedOnlineUser, user?.uid]);
 
   // Clear online room if user signs out
   useEffect(() => {
@@ -219,18 +231,13 @@ export default function App() {
     return () => unsub();
   }, [isVerifiedOnlineUser, activeOnlineCode, user?.uid]);
 
-  // Auto-transition non-host players from room lounge to game board once host starts
+  // Auto-transition every player in the room to board once match starts
   useEffect(() => {
     if (screen === 'room' && onlineDoc?.status === 'playing') {
       setBoardPreset('fresh');
       setScreen('board');
     }
   }, [screen, onlineDoc?.status]);
-
-  const onlineLobbies = useMemo(
-    () => onlineDocs.map((d) => onlineDocToLobbyTable(d)),
-    [onlineDocs]
-  );
 
   const isHost = !onlineDoc || (!!user && onlineDoc.hostUid === user.uid);
 
@@ -244,6 +251,7 @@ export default function App() {
     sound.click(true);
     voiceRoomManager.unlockAudio();
     if (micStatus === 'idle' || micStatus === 'denied') {
+      voiceEngine.setMuted(false);
       await voiceEngine.start(voiceSettings);
     } else {
       voiceEngine.stop();
@@ -255,6 +263,8 @@ export default function App() {
       const remoteUid = onlineDoc?.seats?.[seat]?.uid;
       if (remoteUid && remoteUid !== user?.uid) {
         voiceRoomManager.setPeerMuted(remoteUid, muted);
+      } else if (remoteUid === user?.uid) {
+        voiceEngine.setMuted(muted);
       }
     },
     [onlineDoc, user?.uid]
@@ -276,7 +286,7 @@ export default function App() {
 
   const navigate = (next: Screen) => {
     sound.click();
-    if (next === 'home' || next === 'lobbies') {
+    if (next === 'home' || next === 'friends') {
       leaveOnlineRoom();
     }
     setScreen(next);
@@ -298,21 +308,19 @@ export default function App() {
     voiceMode?: VoiceMode;
     playerCount?: PlayerCount;
     difficulty?: GameDifficulty;
-    isPublic?: boolean;
   }) => {
     sound.click(true);
+    voiceRoomManager.unlockAudio();
     setJoinError('');
     const code = generateRoomCode();
     const count = options?.playerCount ?? preferredCount;
     const mode = options?.mode ?? 'classic';
     const voice = options?.voiceMode ?? preferredVoice;
     const difficulty = options?.difficulty ?? preferredDifficulty;
-    const isPublic = options?.isPublic ?? true;
 
     if (isVerifiedOnlineUser && profile) {
       const roomName =
-        options?.name ??
-        `${profile.displayName.split(' ')[0]}'s ${count}P Table`;
+        options?.name ?? `${profile.displayName.split(' ')[0]}'s ${count}P Room`;
       try {
         const created = await createOnlineRoom({
           code,
@@ -321,7 +329,6 @@ export default function App() {
           playerCount: count,
           voiceMode: voice,
           difficulty,
-          isPublic,
           host: profile,
         });
         setActiveOnlineCode(created.code);
@@ -331,8 +338,9 @@ export default function App() {
         setScreen('room');
         return;
       } catch (err) {
-        console.warn('Online room creation failed, falling back to local:', err);
-        setJoinError('Could not open online room — opened local table instead.');
+        console.warn('Online room creation failed:', err);
+        setJoinError('Could not create online room — check internet connection and try again.');
+        return;
       }
     }
 
@@ -340,7 +348,7 @@ export default function App() {
     setRoom(
       createLocalRoom(
         code,
-        options?.name ?? (count === 5 ? '5P Voice Table' : 'Voice Table'),
+        options?.name ?? (count === 5 ? '5P Voice Room' : 'Voice Room'),
         mode,
         count,
         voice,
@@ -354,6 +362,7 @@ export default function App() {
   const handleJoinByCode = useCallback(
     async (rawCode: string) => {
       sound.click(true);
+      voiceRoomManager.unlockAudio();
       setJoinError('');
       const extracted = extractRoomCode(rawCode);
       if (!extracted) {
@@ -362,54 +371,30 @@ export default function App() {
       }
       const code = sanitizeRoomCode(extracted);
 
-      if (isVerifiedOnlineUser && profile) {
-        try {
-          const joined = await joinOnlineRoomByCode(code, profile);
-          if (joined) {
-            clearUrlInvite();
-            setActiveOnlineCode(joined.doc.code);
-            setOnlineDoc(joined.doc);
-            setMySeat(joined.mySeat);
-            setRoom(onlineDocToRoomConfig(joined.doc, profile.uid));
-            setBoardPreset('fresh');
-            setScreen(joined.doc.status === 'playing' ? 'board' : 'room');
-            return;
-          }
-          setJoinError(
-            `Room ${code} wasn't found or is full. Ask the host to sign in with Google and share a live room code.`
-          );
-        } catch (err) {
-          console.warn('Online join error:', err);
-          setJoinError('Could not join room. Check the code and your internet connection.');
+      if (!isVerifiedOnlineUser || !profile) {
+        setJoinError(`Sign in with Google above to join friend room ${code}.`);
+        return;
+      }
+
+      try {
+        const joined = await joinOnlineRoomByCode(code, profile);
+        if (joined) {
+          clearUrlInvite();
+          setActiveOnlineCode(joined.doc.code);
+          setOnlineDoc(joined.doc);
+          setMySeat(joined.mySeat);
+          setRoom(onlineDocToRoomConfig(joined.doc, profile.uid));
+          setBoardPreset('fresh');
+          setScreen(joined.doc.status === 'playing' ? 'board' : 'room');
+          return;
         }
-        return;
+        setJoinError(`Room ${code} was not found, already started, or is full.`);
+      } catch (err) {
+        console.warn('Online join error:', err);
+        setJoinError('Could not join room. Check the code and your internet connection.');
       }
-
-      const existing = lobbies.find((l) => l.code.toUpperCase() === code.toUpperCase());
-      leaveOnlineRoom();
-      if (existing) {
-        clearUrlInvite();
-        setRoom(
-          createLocalRoom(
-            existing.code,
-            existing.name,
-            existing.mode,
-            existing.playerCount,
-            existing.voiceMode,
-            existing.difficulty ?? preferredDifficulty,
-            true
-          )
-        );
-        setScreen('room');
-        return;
-      }
-
-      // Prompt guests entering someone else's live code to sign in with Google
-      setJoinError(
-        `Sign in with Google above to join live online room ${code} from anywhere in India.`
-      );
     },
-    [clearUrlInvite, isVerifiedOnlineUser, leaveOnlineRoom, lobbies, preferredDifficulty, profile]
+    [clearUrlInvite, isVerifiedOnlineUser, profile]
   );
 
   // Auto-join URL ?room=VOX-xxx invite once profile is loaded
@@ -422,14 +407,6 @@ export default function App() {
     }
   }, [isVerifiedOnlineUser, profile, handleJoinByCode]);
 
-  const handlePullUpChair = () => {
-    sound.click(true);
-    leaveOnlineRoom();
-    setRoom(createLocalRoom('VOX-842', 'Midnight Chai Table', 'classic', 4, 'open', preferredDifficulty, true));
-    setBoardPreset('midmatch');
-    setScreen('board');
-  };
-
   const handleQuickPlayOffline = (mode: GameMode, count: PlayerCount, label: string) => {
     sound.click(true);
     leaveOnlineRoom();
@@ -438,81 +415,26 @@ export default function App() {
     setScreen('board');
   };
 
-  const handleSelectModeFromHome = (mode: GameMode, count?: PlayerCount) => {
-    sound.click();
-    if (count === 5) {
-      setLobbyInitialFilter('5p');
-    } else if (mode === 'quick') {
-      setLobbyInitialFilter('quick');
-    } else {
-      setLobbyInitialFilter('all');
+  const handleAddFriend = async (code: string) => {
+    if (!isVerifiedOnlineUser || !user?.uid) {
+      return { ok: false as const, error: 'Sign in with Google first to add friends.' };
     }
-    setScreen('lobbies');
+    return await addFriendByCode(user.uid, code);
   };
 
-  const handleJoinLobby = async (lobby: LobbyTable) => {
-    sound.click(true);
-    if (lobby.id.startsWith('online-')) {
-      await handleJoinByCode(lobby.code);
-      return;
-    }
-    leaveOnlineRoom();
-    setRoom(
-      createLocalRoom(
-        lobby.code,
-        lobby.name,
-        lobby.mode,
-        lobby.playerCount,
-        lobby.voiceMode,
-        lobby.difficulty ?? preferredDifficulty,
-        true
-      )
-    );
-    setBoardPreset(lobby.code === 'VOX-842' ? 'midmatch' : 'fresh');
-    setScreen('board');
+  const handleRemoveFriend = async (friendUid: string) => {
+    if (!isVerifiedOnlineUser || !user?.uid) return;
+    await removeFriend(user.uid, friendUid);
   };
 
-  const handleCreateLobby = async (
-    name: string,
-    mode: GameMode,
-    voiceMode: VoiceMode,
-    playerCount: PlayerCount,
-    difficulty: GameDifficulty,
-    isPublic: boolean
-  ) => {
-    handleDifficultySelect(difficulty);
-    if (isVerifiedOnlineUser && profile) {
-      await handleCreateRoom({ name, mode, voiceMode, playerCount, difficulty, isPublic });
-      return;
-    }
-    sound.click(true);
-    const code = generateRoomCode();
-    const newLobby: LobbyTable = {
-      id: `lobby-${Date.now()}`,
-      code,
-      name,
-      hostHandle: profile?.handle || '@guest',
-      mode,
-      modeLabel: `${playerCount}P ${MODE_LABELS[mode].title}`,
-      playerCount,
-      voiceMode,
-      difficulty,
-      turnSeconds: DIFFICULTY_META[difficulty].turnSeconds,
-      filledSeats: ['blue'],
-      description: `Instant table · ${playerCount} players · ${DIFFICULTY_META[difficulty].label}`,
-    };
-    setLobbies((prev) => [newLobby, ...prev]);
-    leaveOnlineRoom();
-    setRoom(createLocalRoom(code, name, mode, playerCount, voiceMode, difficulty, false));
-    setScreen('room');
-  };
-
-  const handleAddBotOnline = async (seat: SeatColor) => {
-    if (!onlineDoc || !isHost) return;
-    sound.click(true);
-    await addBotToOnlineRoom(onlineDoc, seat).catch((err) =>
-      console.warn('Could not add bot:', err)
-    );
+  const handleInviteFriendToRoom = (friend: FriendEntry) => {
+    handleCreateRoom({
+      name: `Room with ${friend.displayName.split(' ')[0]}`,
+      playerCount: preferredCount,
+      mode: 'classic',
+      voiceMode: 'open',
+      difficulty: preferredDifficulty,
+    }).catch(() => {});
   };
 
   const handleUpdateOnlineConfig = async (patch: {
@@ -532,10 +454,11 @@ export default function App() {
 
   const handleChangeDifficultyLive = async (next: GameDifficulty) => {
     handleDifficultySelect(next);
+    const nextSeconds = next === 'hard' ? 15 : 20;
     setRoom((prev) => ({
       ...prev,
       difficulty: next,
-      turnSeconds: DIFFICULTY_META[next].turnSeconds,
+      turnSeconds: nextSeconds,
     }));
     if (onlineDoc && isHost) {
       await updateOnlineDifficulty(onlineDoc.code, next).catch((err) =>
@@ -546,6 +469,7 @@ export default function App() {
 
   const handleStartFromRoom = async () => {
     sound.click(true);
+    voiceRoomManager.unlockAudio();
     if (onlineDoc && activeOnlineCode) {
       await startOnlineMatch(onlineDoc).catch((err) =>
         console.warn('Could not start online match:', err)
@@ -554,7 +478,7 @@ export default function App() {
       setScreen('board');
       return;
     }
-    setBoardPreset(room.code === 'VOX-842' && room.playerCount === 4 ? 'midmatch' : 'fresh');
+    setBoardPreset('fresh');
     setScreen('board');
   };
 
@@ -569,11 +493,29 @@ export default function App() {
       }
     ) => {
       if (!activeOnlineCode) return;
-      pushOnlineMove(activeOnlineCode, nextState, moveMeta).catch((err) =>
+      const turnSec = onlineDoc?.turnSeconds ?? room.turnSeconds;
+      pushOnlineMove(activeOnlineCode, nextState, turnSec, moveMeta).catch((err) =>
         console.warn('Could not sync move:', err)
       );
     },
-    [activeOnlineCode]
+    [activeOnlineCode, onlineDoc?.turnSeconds, room.turnSeconds]
+  );
+
+  const handlePassOfflineTurn = useCallback(
+    (params: {
+      timedOutSeat: SeatColor;
+      timedOutName: string;
+      nextLives: Record<string, number>;
+      nextAbsent: Record<string, boolean>;
+      nextTurn: SeatColor;
+      winnerSeat: SeatColor | null;
+    }) => {
+      if (!onlineDoc) return;
+      passOfflineTurn({ roomDoc: onlineDoc, ...params }).catch((err) =>
+        console.warn('Could not pass timed-out turn:', err)
+      );
+    },
+    [onlineDoc]
   );
 
   const handleRecordOutcome = useCallback(
@@ -597,7 +539,6 @@ export default function App() {
       playerCount: prevCount,
       voiceMode: prevVoice,
       difficulty: prevDiff,
-      isPublic: onlineDoc?.isPublic ?? true,
     });
   };
 
@@ -620,6 +561,7 @@ export default function App() {
         onTogglePeerMute={handleTogglePeerMute}
         onUpdateRoom={setRoom}
         onPushOnlineMove={handlePushOnlineMove}
+        onPassOfflineTurn={handlePassOfflineTurn}
         onPlayAgainNewRoom={handlePlayAgainNewRoom}
         onRecordOutcome={handleRecordOutcome}
         onChangeDifficulty={(next) => {
@@ -642,7 +584,7 @@ export default function App() {
           voiceMode={preferredVoice}
           playerCount={preferredCount}
           difficulty={preferredDifficulty}
-          liveOnlineRoomsCount={onlineLobbies.length}
+          friends={friends}
           joinError={joinError}
           invitedCode={invitedCode}
           onDismissInvite={clearUrlInvite}
@@ -658,32 +600,26 @@ export default function App() {
             sound.click();
             handleDifficultySelect(d);
           }}
-          onCreateRoom={(opts) => handleCreateRoom(opts)}
+          onCreateRoom={(opts) => {
+            handleCreateRoom(opts).catch(() => {});
+          }}
           onJoinByCode={(code) => {
             handleJoinByCode(code).catch(() => {});
           }}
-          onPullUpChair={handlePullUpChair}
           onQuickPlayOffline={handleQuickPlayOffline}
-          onSelectMode={handleSelectModeFromHome}
-          onOpenLobbies={() => {
-            setLobbyInitialFilter('all');
-            navigate('lobbies');
-          }}
+          onOpenFriends={() => navigate('friends')}
+          onInviteFriend={handleInviteFriendToRoom}
         />
       )}
 
-      {screen === 'lobbies' && (
-        <LobbiesScreen
-          key={lobbyInitialFilter}
-          lobbies={lobbies}
-          onlineLobbies={onlineLobbies}
-          isOnlineSignedIn={isVerifiedOnlineUser}
-          initialFilter={lobbyInitialFilter}
-          onJoinLobby={(lobby) => {
-            handleJoinLobby(lobby).catch(() => {});
-          }}
-          onCreateLobby={(name, mode, voice, count, difficulty, isPublic) => {
-            handleCreateLobby(name, mode, voice, count, difficulty, isPublic).catch(() => {});
+      {screen === 'friends' && (
+        <FriendsScreen
+          friends={friends}
+          onAddFriend={handleAddFriend}
+          onRemoveFriend={handleRemoveFriend}
+          onInviteFriendToRoom={handleInviteFriendToRoom}
+          onJoinByRoomCode={(code) => {
+            handleJoinByCode(code).catch(() => {});
           }}
         />
       )}
@@ -703,9 +639,6 @@ export default function App() {
           onToggleLiveMic={handleToggleLiveMic}
           onTogglePeerMute={handleTogglePeerMute}
           onUpdateRoom={setRoom}
-          onAddBotOnline={(seat) => {
-            handleAddBotOnline(seat).catch(() => {});
-          }}
           onUpdateOnlineConfig={(patch) => {
             handleUpdateOnlineConfig(patch).catch(() => {});
           }}

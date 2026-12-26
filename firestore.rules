@@ -34,22 +34,49 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isValidFriendCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 12 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
     function isValidUser(data) {
       return data.keys().hasAll([
           'uid', 'displayName', 'handle', 'email', 'wins', 'matchesPlayed', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'handle', 'email', 'photoURL', 'wins', 'matchesPlayed', 'createdAt', 'updatedAt'
+          'uid', 'displayName', 'handle', 'email', 'photoURL', 'friendCode', 'wins', 'matchesPlayed', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
         && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 24
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
         && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 300))
+        && (!('friendCode' in data) || isValidFriendCode(data.friendCode))
         && data.wins is number && data.wins >= 0 && data.wins <= 1000000
         && data.matchesPlayed is number && data.matchesPlayed >= 0 && data.matchesPlayed <= 1000000
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendCodeLookup(data, code) {
+      return data.keys().hasAll(['uid', 'friendCode', 'displayName', 'handle', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'friendCode', 'displayName', 'handle', 'photoURL', 'updatedAt'])
+        && data.uid is string && isValidId(data.uid)
+        && data.friendCode is string && data.friendCode == code && isValidFriendCode(data.friendCode)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 24
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFriendEntry(data, friendUid) {
+      return data.keys().hasAll(['uid', 'friendCode', 'displayName', 'handle', 'addedAt'])
+        && data.keys().hasOnly(['uid', 'friendCode', 'displayName', 'handle', 'photoURL', 'addedAt'])
+        && data.uid is string && data.uid == friendUid && isValidId(data.uid)
+        && isValidFriendCode(data.friendCode)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 40
+        && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 24
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 300))
+        && data.addedAt is timestamp;
     }
 
     function isValidRoom(data) {
@@ -65,7 +92,8 @@ service cloud.firestore {
           'playerCount', 'voiceMode', 'turnSeconds', 'difficulty', 'currentTurn', 'diceValue',
           'phase', 'hasRolled', 'consecutiveSixes', 'winner', 'lastEvent',
           'lastMoveId', 'lastMovedSeat', 'lastMovedTokenId', 'lastMovedSteps',
-          'memberUids', 'seats', 'tokens', 'scores', 'captures', 'createdAt', 'updatedAt'
+          'memberUids', 'seats', 'tokens', 'scores', 'captures',
+          'lives', 'absentSeats', 'turnDeadline', 'createdAt', 'updatedAt'
         ])
         && isValidRoomCode(data.code)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
@@ -95,6 +123,9 @@ service cloud.firestore {
         && data.tokens is map && data.tokens.size() <= 5
         && data.scores is map && data.scores.size() <= 5
         && data.captures is map && data.captures.size() <= 5
+        && (!('lives' in data) || (data.lives is map && data.lives.size() <= 5))
+        && (!('absentSeats' in data) || (data.absentSeats is map && data.absentSeats.size() <= 5))
+        && (!('turnDeadline' in data) || (data.turnDeadline is number && data.turnDeadline >= 0))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -114,7 +145,7 @@ service cloud.firestore {
         && request.auth.uid in incoming().memberUids
         && incoming().memberUids.size() == existing().memberUids.size() + 1
         && incoming().memberUids.size() <= existing().playerCount
-        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'seats', 'lastEvent', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'seats', 'lives', 'lastEvent', 'updatedAt']);
     }
 
     function isHostConfigAction() {
@@ -122,7 +153,7 @@ service cloud.firestore {
         && existing().status == 'waiting'
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'status', 'mode', 'playerCount', 'voiceMode', 'turnSeconds', 'difficulty',
-          'seats', 'tokens', 'lastEvent', 'updatedAt'
+          'seats', 'tokens', 'lives', 'absentSeats', 'turnDeadline', 'lastEvent', 'updatedAt'
         ]);
     }
 
@@ -141,7 +172,8 @@ service cloud.firestore {
           'status', 'currentTurn', 'diceValue', 'phase', 'hasRolled',
           'consecutiveSixes', 'winner', 'lastEvent', 'lastMoveId',
           'lastMovedSeat', 'lastMovedTokenId', 'lastMovedSteps',
-          'seats', 'tokens', 'scores', 'captures', 'updatedAt'
+          'seats', 'tokens', 'scores', 'captures',
+          'lives', 'absentSeats', 'turnDeadline', 'updatedAt'
         ]);
     }
 
@@ -164,9 +196,48 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'displayName', 'handle', 'photoURL', 'wins', 'matchesPlayed', 'updatedAt'
+          'displayName', 'handle', 'photoURL', 'friendCode', 'wins', 'matchesPlayed', 'updatedAt'
         ]);
       allow delete: if false;
+
+      // Owner-private friends list
+      match /friends/{friendUid} {
+        allow get: if isValidId(userId) && isValidId(friendUid) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+        allow create: if isValidId(userId)
+          && isValidId(friendUid)
+          && friendUid != userId
+          && isOwner(userId)
+          && isValidFriendEntry(incoming(), friendUid)
+          && incoming().addedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(friendUid)
+          && isOwner(userId)
+          && isValidFriendEntry(incoming(), friendUid)
+          && incoming().uid == existing().uid
+          && incoming().addedAt == existing().addedAt;
+        allow delete: if isValidId(userId) && isValidId(friendUid) && isOwner(userId);
+      }
+    }
+
+    // Non-PII exact friend code lookup (no list scraping allowed)
+    match /friendCodes/{code} {
+      allow get: if isValidFriendCode(code) && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidFriendCode(code)
+        && isVerifiedUser()
+        && isValidFriendCodeLookup(incoming(), code)
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidFriendCode(code)
+        && isVerifiedUser()
+        && isValidFriendCodeLookup(incoming(), code)
+        && existing().uid == request.auth.uid
+        && incoming().uid == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidFriendCode(code)
+        && isVerifiedUser()
+        && existing().uid == request.auth.uid;
     }
 
     // Multiplayer online Ludo rooms (strictly non-PII public state)

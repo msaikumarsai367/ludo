@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { AudioLines, Mic, MicOff, ShieldCheck, Volume2, X } from 'lucide-react';
 import { SEAT_META } from '../data/assets';
 import type { MicStatus } from '../game/voiceEngine';
-import type { VoiceRoomSnapshot } from '../game/voiceRoomManager';
+import { voiceRoomManager, type VoiceRoomSnapshot } from '../game/voiceRoomManager';
 import type { PlayerSeat, SeatColor, VoiceSettings } from '../game/types';
 import { Avatar } from './Avatar';
 
@@ -111,6 +111,18 @@ export function VoiceClaritySheet({
                   {voiceSnap.error}
                 </span>
               )}
+              {voiceSnap &&
+                (voiceSnap.audioBlocked ||
+                  (voiceSnap.totalRemotePeers > 0 &&
+                    voiceSnap.connectedPeerUids.length < voiceSnap.totalRemotePeers)) && (
+                  <button
+                    type="button"
+                    onClick={() => voiceRoomManager.reconnectAll()}
+                    className="mt-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-light-primary text-white font-label text-[11px] cursor-pointer"
+                  >
+                    {voiceSnap.audioBlocked ? 'Tap to Hear Room' : 'Reconnect Voice'}
+                  </button>
+                )}
             </div>
             <button
               type="button"
@@ -270,10 +282,10 @@ export function VoiceClaritySheet({
                       <Avatar src={s.avatarUrl} alt={s.name} seat={s.seat} sizeClass="w-8 h-8" />
                       <div className="min-w-0">
                         <p className="font-label text-label-sm text-light-on-surface truncate">
-                          {s.isHuman ? 'You (@arjun_v)' : s.handle}
+                          {s.isHuman ? `You (${s.handle})` : s.handle}
                         </p>
                         <p className={`font-body text-[11px] leading-tight ${meta.textClass}`}>
-                          {meta.label} · {s.isMuted ? 'Muted' : 'HD Audio'}
+                          {meta.label} · {s.isHost ? 'Host · ' : ''}{s.isMuted ? 'Muted' : s.isSpeaking ? 'Speaking' : 'Live Voice'}
                         </p>
                       </div>
                     </div>

@@ -40,6 +40,13 @@
           "type": "number",
           "description": "Total online matches finished."
         },
+        "friendCode": {
+          "type": "string",
+          "description": "Unique shareable uppercase friend code (non-PII).",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -53,9 +60,91 @@
       },
       "required": ["uid", "displayName", "handle", "email", "wins", "matchesPlayed", "createdAt", "updatedAt"]
     },
+    "FriendCodeLookup": {
+      "title": "FriendCodeLookup",
+      "description": "Non-PII public lookup record mapping a shareable friend code to a player's display profile (no email).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "friendCode": {
+          "type": "string",
+          "description": "Uppercase friend code matching document ID.",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public player display name.",
+          "maxLength": 40
+        },
+        "handle": {
+          "type": "string",
+          "description": "Public handle prefixed with @.",
+          "maxLength": 24
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar image URL.",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last sync."
+        }
+      },
+      "required": ["uid", "friendCode", "displayName", "handle", "updatedAt"]
+    },
+    "FriendEntry": {
+      "title": "FriendEntry",
+      "description": "Private saved friend record stored under the owner's user document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the added friend.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "friendCode": {
+          "type": "string",
+          "description": "Friend's shareable uppercase code.",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Friend's display name.",
+          "maxLength": 40
+        },
+        "handle": {
+          "type": "string",
+          "description": "Friend's handle prefixed with @.",
+          "maxLength": 24
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional avatar image URL.",
+          "maxLength": 300
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when friend was added."
+        }
+      },
+      "required": ["uid", "friendCode", "displayName", "handle", "addedAt"]
+    },
     "OnlineRoom": {
       "title": "OnlineRoom",
-      "description": "Live multiplayer Ludo match room containing non-PII seat info, board state, turn phase, and voice mode.",
+      "description": "Live multiplayer Ludo match room containing non-PII seat info, board state, turn phase, lives, and voice mode.",
       "type": "object",
       "properties": {
         "code": {
@@ -84,7 +173,7 @@
         },
         "isPublic": {
           "type": "boolean",
-          "description": "Whether the room appears in the public Online Lobbies list."
+          "description": "Legacy flag; private friend-code rooms set false."
         },
         "status": {
           "type": "string",
@@ -113,7 +202,7 @@
         "difficulty": {
           "type": "string",
           "enum": ["easy", "medium", "hard"],
-          "description": "Optional bot intelligence and match pace preset."
+          "description": "Optional bot intelligence (offline) and match pace preset."
         },
         "currentTurn": {
           "type": "string",
@@ -184,6 +273,18 @@
         "captures": {
           "type": "object",
           "description": "Map of seat color to capture counts."
+        },
+        "lives": {
+          "type": "object",
+          "description": "Map of seat color to remaining offline/timeout lives (0-5)."
+        },
+        "absentSeats": {
+          "type": "object",
+          "description": "Map of seat color to boolean true when skipped/eliminated with 0 lives."
+        },
+        "turnDeadline": {
+          "type": "number",
+          "description": "Epoch timestamp in ms when the active turn auto-passes."
         },
         "createdAt": {
           "type": "string",
@@ -266,11 +367,19 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Owner-private profile records containing Google email and player win statistics."
+      "description": "Owner-private profile records containing Google email, friend code, and player win statistics."
+    },
+    "/users/{userId}/friends/{friendUid}": {
+      "schema": { "$ref": "#/entities/FriendEntry" },
+      "description": "Owner-private list of friends added via shareable friend code."
+    },
+    "/friendCodes/{code}": {
+      "schema": { "$ref": "#/entities/FriendCodeLookup" },
+      "description": "Non-PII lookup table enabling players to add friends by exact friend code without exposing emails or listing users."
     },
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/OnlineRoom" },
-      "description": "Real-time multiplayer Ludo rooms with bounded member list (max 5) and zero PII."
+      "description": "Real-time multiplayer private Ludo rooms with bounded member list (max 5), 5-life offline tracking, and zero PII."
     },
     "/rooms/{roomId}/voiceSignals/{signalId}": {
       "schema": { "$ref": "#/entities/VoiceSignal" },

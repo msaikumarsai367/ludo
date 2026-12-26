@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUp, Dices, Globe, Home, LogOut, Mic, Trophy } from 'lucide-react';
+import { ArrowUp, Dices, Home, LogOut, Mic, Trophy, Users } from 'lucide-react';
 import { ASSETS } from '../data/assets';
 import type { Screen } from '../game/types';
 import { useAuth } from './AuthContext';
@@ -16,8 +16,8 @@ interface AppShellProps {
 
 const NAV_ITEMS: Array<{ id: Exclude<Screen, 'board'>; label: string; icon: typeof Home }> = [
   { id: 'home', label: 'Home', icon: Home },
-  { id: 'lobbies', label: 'Lobbies', icon: Globe },
-  { id: 'room', label: 'Rooms', icon: Mic },
+  { id: 'friends', label: 'Friends', icon: Users },
+  { id: 'room', label: 'Room', icon: Mic },
 ];
 
 export function AppShell({ activeScreen, onNavigate, onQuickCreate, children }: AppShellProps) {

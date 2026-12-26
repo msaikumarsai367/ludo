@@ -6,6 +6,7 @@ import {
   ArrowUp,
   AudioLines,
   Check,
+  Heart,
   Mic,
   MicOff,
   RotateCcw,
@@ -29,7 +30,12 @@ import {
   rollDiceValue,
   SAFE_COORDS,
 } from '../game/ludoEngine';
-import { tokensRecordFromSteps, type OnlineRoomDoc } from '../game/onlineRoomService';
+import {
+  getActiveOnlineTurnOrder,
+  MAX_OFFLINE_LIVES,
+  tokensRecordFromSteps,
+  type OnlineRoomDoc,
+} from '../game/onlineRoomService';
 import { sound } from '../game/sound';
 import { voiceEngine, type MicStatus } from '../game/voiceEngine';
 import { voiceRoomManager, type VoiceRoomSnapshot } from '../game/voiceRoomManager';
@@ -73,6 +79,14 @@ interface GameBoardScreenProps {
       lastMovedSteps: number;
     }
   ) => void;
+  onPassOfflineTurn?: (params: {
+    timedOutSeat: SeatColor;
+    timedOutName: string;
+    nextLives: Record<string, number>;
+    nextAbsent: Record<string, boolean>;
+    nextTurn: SeatColor;
+    winnerSeat: SeatColor | null;
+  }) => void;
   onPlayAgainNewRoom?: () => void;
   onRecordOutcome?: (didWin: boolean) => void;
   onChangeDifficulty?: (difficulty: GameDifficulty) => void;
@@ -101,6 +115,7 @@ export function GameBoardScreen({
   onTogglePeerMute,
   onUpdateRoom,
   onPushOnlineMove,
+  onPassOfflineTurn,
   onPlayAgainNewRoom,
   onRecordOutcome,
   onChangeDifficulty,
@@ -116,12 +131,14 @@ export function GameBoardScreen({
     );
     if (!onlineDoc) return base;
     const remoteTokens = tokensRecordFromSteps(onlineDoc.tokens);
+    const activeOrder = getActiveOnlineTurnOrder(onlineDoc);
     const legal =
       onlineDoc.phase === 'MOVE' && onlineDoc.currentTurn === mySeat
         ? getLegalTokenIds(remoteTokens, onlineDoc.currentTurn, onlineDoc.diceValue, base.finalStep)
         : [];
     return {
       ...base,
+      turnOrder: activeOrder.length > 0 ? activeOrder : base.turnOrder,
       currentTurn: onlineDoc.currentTurn,
       diceValue: onlineDoc.diceValue,
       phase: onlineDoc.phase,
@@ -168,6 +185,7 @@ export function GameBoardScreen({
   const isAnimatingLocalRef = useRef(false);
   const isAnimatingRemoteRef = useRef(false);
   const outcomeRecordedRef = useRef(false);
+  const timeoutSentKeyRef = useRef('');
 
   const schedule = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -236,12 +254,14 @@ export function GameBoardScreen({
     const applyRemoteSnapshot = (docState: OnlineRoomDoc) => {
       const prev = gameRef.current;
       const remoteTokens = tokensRecordFromSteps(docState.tokens);
+      const activeOrder = getActiveOnlineTurnOrder(docState);
       const legal =
         docState.phase === 'MOVE' && docState.currentTurn === mySeat
           ? getLegalTokenIds(remoteTokens, docState.currentTurn, docState.diceValue, prev.finalStep)
           : [];
       setGame({
         ...prev,
+        turnOrder: activeOrder.length > 0 ? activeOrder : prev.turnOrder,
         currentTurn: docState.currentTurn,
         diceValue: docState.diceValue,
         phase: docState.phase,
@@ -255,7 +275,12 @@ export function GameBoardScreen({
         legalTokenIds: legal,
       });
       if (docState.lastEvent) setToastText(docState.lastEvent);
-      setTurnTimer(room.turnSeconds);
+      if (docState.turnDeadline && docState.turnDeadline > 0) {
+        setTurnTimer(Math.max(0, Math.ceil((docState.turnDeadline - Date.now()) / 1000)));
+      } else {
+        setTurnTimer(room.turnSeconds);
+      }
+      timeoutSentKeyRef.current = '';
     };
 
     if (isAnimatingLocalRef.current || isAnimatingRemoteRef.current) return;
@@ -571,15 +596,11 @@ export function GameBoardScreen({
     [isOnline, isRolling, mySeat, onPushOnlineMove, room.turnSeconds, schedule, seatLookup, showBubble]
   );
 
-  // Automatic bot turn handling (offline always; online only host drives bot seats)
+  // Automatic bot turn handling (OFFLINE only — online mode NEVER uses bots for absent players!)
   useEffect(() => {
+    if (isOnline) return;
     if (game.phase === 'GAME_OVER' || game.phase === 'ANIMATING' || isRolling) return;
     if (game.currentTurn === mySeat) return;
-
-    if (isOnline) {
-      const seatInfo = seatLookup[game.currentTurn];
-      if (!isHost || !seatInfo?.isBot) return;
-    }
 
     const diffMeta = DIFFICULTY_META[room.difficulty];
 
@@ -595,12 +616,65 @@ export function GameBoardScreen({
         return () => window.clearTimeout(id);
       }
     }
-  }, [game, isHost, isOnline, isRolling, mySeat, room.difficulty, seatLookup, performRoll, executeMove, schedule]);
+  }, [game, isOnline, isRolling, mySeat, room.difficulty, performRoll, executeMove, schedule]);
 
-  // Turn countdown timer for active human turn
+  // Turn countdown timer & 5-life offline auto-pass (15s / 20s)
   useEffect(() => {
     if (game.phase === 'GAME_OVER' || game.phase === 'ANIMATING') return;
     const interval = window.setInterval(() => {
+      if (isOnline && onlineDoc && onlineDoc.turnDeadline && onlineDoc.turnDeadline > 0) {
+        const remainingMs = onlineDoc.turnDeadline - Date.now();
+        const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
+        setTurnTimer(remainingSec);
+
+        // Give a 1.2s grace buffer so a real player's tap right at 0s still wins
+        if (remainingMs <= -1200 && onPassOfflineTurn) {
+          const curSeat = onlineDoc.currentTurn;
+          const activeOrder = getActiveOnlineTurnOrder(onlineDoc);
+          const timeoutKey = `${onlineDoc.turnDeadline}-${curSeat}`;
+          if (timeoutSentKeyRef.current === timeoutKey) return;
+
+          // Referee election: if it's my turn I pass myself; otherwise first active non-timed-out player passes
+          const refereeSeat =
+            curSeat === mySeat
+              ? mySeat
+              : activeOrder.find((s) => s !== curSeat) ?? curSeat;
+          if (mySeat !== refereeSeat) return;
+
+          timeoutSentKeyRef.current = timeoutKey;
+          const currentLives = onlineDoc.lives?.[curSeat] ?? MAX_OFFLINE_LIVES;
+          const nextLivesVal = Math.max(0, currentLives - 1);
+          const nextLives: Record<string, number> = {
+            ...(onlineDoc.lives ?? {}),
+            [curSeat]: nextLivesVal,
+          };
+          const nextAbsent: Record<string, boolean> = {
+            ...(onlineDoc.absentSeats ?? {}),
+          };
+          if (nextLivesVal <= 0) {
+            nextAbsent[curSeat] = true;
+          }
+
+          const remainingActive = activeOrder.filter((s) => !nextAbsent[s]);
+          const winnerSeat = remainingActive.length === 1 ? remainingActive[0] : null;
+          const nextTurn = getNextTurn(curSeat, activeOrder.length > 0 ? activeOrder : gameRef.current.turnOrder);
+          const resolvedNextTurn = nextAbsent[nextTurn]
+            ? remainingActive[0] ?? nextTurn
+            : nextTurn;
+          const timedOutName = onlineDoc.seats[curSeat]?.handle || seatLookup[curSeat]?.name || curSeat;
+
+          onPassOfflineTurn({
+            timedOutSeat: curSeat,
+            timedOutName,
+            nextLives,
+            nextAbsent,
+            nextTurn: resolvedNextTurn,
+            winnerSeat,
+          });
+        }
+        return;
+      }
+
       setTurnTimer((prev) => {
         if (prev <= 1) {
           const cur = gameRef.current;
@@ -614,9 +688,9 @@ export function GameBoardScreen({
         }
         return prev - 1;
       });
-    }, 1000);
+    }, 500);
     return () => window.clearInterval(interval);
-  }, [game.phase, game.currentTurn, mySeat, performRoll, executeMove, room.turnSeconds]);
+  }, [game.phase, game.currentTurn, isOnline, onlineDoc, mySeat, onPassOfflineTurn, performRoll, executeMove, room.turnSeconds, seatLookup]);
 
   // Keyboard shortcuts: R or Space to roll
   useEffect(() => {
@@ -736,9 +810,11 @@ export function GameBoardScreen({
 
   const renderYard4P = (seat: SeatColor, rowStart: number, colStart: number) => {
     const meta = SEAT_META[seat];
-    const yardTokens = game.tokens[seat].filter((t) => t.step === -1);
+    const info = seatLookup[seat];
+    const isAbsentOnline = isOnline && (info.isEmpty || !!onlineDoc?.absentSeats?.[seat]);
+    const yardTokens = isAbsentOnline ? [] : game.tokens[seat].filter((t) => t.step === -1);
     const homeCount = countFinished(game.tokens, seat, 56);
-    const isActiveTurn = game.currentTurn === seat && game.phase !== 'GAME_OVER';
+    const isActiveTurn = !isAbsentOnline && game.currentTurn === seat && game.phase !== 'GAME_OVER';
 
     return (
       <div
@@ -749,9 +825,16 @@ export function GameBoardScreen({
         }}
         className={`${meta.bgClass} p-2 sm:p-2.5 flex items-center justify-center border border-light-on-surface relative ${
           isActiveTurn ? 'ring-2 ring-inset ring-white/80' : ''
-        }`}
+        } ${isAbsentOnline ? 'opacity-45 grayscale-[45%]' : ''}`}
       >
-        {homeCount > 0 && (
+        {isAbsentOnline && (
+          <span className="absolute inset-0 flex items-center justify-center z-10 pointer-events-none">
+            <span className="px-2 py-0.5 rounded-full bg-dark-surface/85 text-white font-label text-[10px] uppercase tracking-wider">
+              {info.isEmpty ? 'Empty' : 'Out (0/5)'}
+            </span>
+          </span>
+        )}
+        {!isAbsentOnline && homeCount > 0 && (
           <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded-full bg-dark-surface/75 text-white font-mono text-[10px] font-bold leading-none tabular-nums">
             {homeCount}/{game.targetHomeToWin}
           </span>
@@ -798,20 +881,40 @@ export function GameBoardScreen({
   ) => {
     const info = seatLookup[seat];
     const meta = SEAT_META[seat];
-    const isTurn = game.currentTurn === seat && game.phase !== 'GAME_OVER';
+    const isEmptyOnline = isOnline && info.isEmpty;
+    const isAbsentOnline = isOnline && !!onlineDoc?.absentSeats?.[seat];
+    const livesLeft = isOnline ? (onlineDoc?.lives?.[seat] ?? MAX_OFFLINE_LIVES) : MAX_OFFLINE_LIVES;
+    const remoteUid = onlineDoc?.seats?.[seat]?.uid;
+    const isPeerLive = isOnline && !!remoteUid && (seat === mySeat ? micStatus === 'live' : !!voiceSnap?.connectedPeerUids.includes(remoteUid));
+    const isTurn = !isEmptyOnline && !isAbsentOnline && game.currentTurn === seat && game.phase !== 'GAME_OVER';
     const isSpeaking =
       seat === mySeat
         ? (voiceMode === 'open' && !isMicMuted && micLevel > 0.12) || isPttHolding
+        : isOnline
+        ? !!remoteUid && !!voiceSnap?.speakingPeerUids.includes(remoteUid) && !info.isMuted
         : !info.isMuted && (speakingSeat === seat || isTurn);
     const bubble = activeBubble?.seat === seat ? activeBubble.text : null;
 
+    if (isEmptyOnline) {
+      return (
+        <div className="flex items-center gap-1.5 opacity-60 px-2 py-1 rounded-full bg-dark-surface-container-high/60 border border-dashed border-dark-outline">
+          <span className={`w-2.5 h-2.5 rounded-full ${meta.bgClass}`} />
+          <span className="font-label text-[11px] text-dark-on-surface-variant whitespace-nowrap">
+            {meta.label} · Empty
+          </span>
+        </div>
+      );
+    }
+
     if (compact) {
       return (
-        <div className="flex flex-col items-center gap-0.5 text-center min-w-0">
+        <div className={`flex flex-col items-center gap-0.5 text-center min-w-0 ${isAbsentOnline ? 'opacity-50' : ''}`}>
           <div
             className={`relative p-0.5 rounded-full border-2 shadow-[0_2px_0_0_rgba(0,0,0,0.4)] transition-transform ${
               isTurn
                 ? 'bg-voice-live border-light-surface-container-lowest scale-105'
+                : isSpeaking
+                ? 'bg-voice-live border-[#86EFAC]'
                 : 'bg-light-secondary border-light-secondary-container'
             }`}
           >
@@ -829,12 +932,12 @@ export function GameBoardScreen({
             ) : (
               <span
                 className={`absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full border border-dark-surface flex items-center justify-center ${
-                  isSpeaking
+                  isSpeaking || isPeerLive
                     ? 'bg-voice-live text-white'
                     : 'bg-dark-surface-container-highest text-dark-on-surface-variant'
                 }`}
               >
-                {isSpeaking ? (
+                {isSpeaking || isPeerLive ? (
                   <AudioLines className="w-2.5 h-2.5" aria-hidden="true" />
                 ) : (
                   <MicOff className="w-2.5 h-2.5" aria-hidden="true" />
@@ -849,8 +952,19 @@ export function GameBoardScreen({
           >
             {seat === mySeat && isTurn ? 'You' : info.name}
           </span>
-          <span className="font-mono text-[10px] text-dark-secondary tabular-nums leading-none">
-            {isTurn ? formattedTimer : game.scores[seat].toLocaleString()}
+          <span className="font-mono text-[10px] text-dark-secondary tabular-nums leading-none flex items-center gap-0.5">
+            {isAbsentOnline ? (
+              'OUT'
+            ) : isTurn ? (
+              formattedTimer
+            ) : isOnline ? (
+              <>
+                <Heart className="w-2.5 h-2.5 fill-current text-red-400" />
+                {livesLeft}/{MAX_OFFLINE_LIVES}
+              </>
+            ) : (
+              game.scores[seat].toLocaleString()
+            )}
           </span>
         </div>
       );
@@ -866,6 +980,8 @@ export function GameBoardScreen({
           className={`relative p-1 rounded-full border-2 shadow-[0_3px_0_0_rgba(0,0,0,0.42)] shrink-0 transition-transform ${
             isTurn
               ? 'bg-voice-live border-light-surface-container-lowest scale-105'
+              : isSpeaking
+              ? 'bg-voice-live border-[#86EFAC]'
               : 'bg-light-secondary border-light-secondary-container'
           }`}
         >
@@ -887,16 +1003,16 @@ export function GameBoardScreen({
             </span>
           ) : (
             <span
-              aria-label={isSpeaking ? 'Speaking' : 'Muted'}
+              aria-label={isSpeaking ? 'Speaking' : isPeerLive ? 'Voice live' : 'Muted'}
               className={`absolute -bottom-1 ${
                 align === 'right' ? '-left-1' : '-right-1'
               } w-5 h-5 rounded-full border-2 border-dark-surface flex items-center justify-center ${
-                isSpeaking
+                isSpeaking || isPeerLive
                   ? 'bg-voice-live text-light-on-primary'
                   : 'bg-dark-surface-container-highest text-dark-on-surface-variant'
               }`}
             >
-              {isSpeaking ? (
+              {isSpeaking || isPeerLive ? (
                 <AudioLines className="w-3 h-3" aria-hidden="true" />
               ) : (
                 <MicOff className="w-3 h-3" aria-hidden="true" />
@@ -905,7 +1021,7 @@ export function GameBoardScreen({
           )}
         </div>
 
-        <div className={`flex flex-col ${align === 'right' ? 'items-end' : 'items-start'}`}>
+        <div className={`flex flex-col ${align === 'right' ? 'items-end' : 'items-start'} ${isAbsentOnline ? 'opacity-55' : ''}`}>
           <span
             className={`font-label text-label-sm px-gutter-sm py-0.5 rounded-full whitespace-nowrap ${
               seat === mySeat && isTurn
@@ -918,11 +1034,29 @@ export function GameBoardScreen({
             {seat === mySeat ? (isTurn ? 'You · Turn' : info.handle) : info.handle}
           </span>
           <span
-            className={`font-mono text-mono-sm px-gutter-sm tabular-nums ${
+            className={`font-mono text-mono-sm px-gutter-sm tabular-nums flex items-center gap-1 ${
               seat === mySeat && isTurn ? 'text-dark-on-surface' : 'text-dark-secondary'
             }`}
           >
-            {isTurn ? formattedTimer : game.scores[seat].toLocaleString()}
+            {isAbsentOnline ? (
+              <span className="text-red-300">Out (0/5)</span>
+            ) : (
+              <>
+                {isTurn && <span>{formattedTimer}</span>}
+                {isOnline && (
+                  <span
+                    className={`inline-flex items-center gap-0.5 ${
+                      livesLeft <= 1 ? 'text-red-300' : livesLeft <= 2 ? 'text-amber-300' : 'text-emerald-300'
+                    }`}
+                    title={`${livesLeft} offline lives remaining`}
+                  >
+                    <Heart className="w-3 h-3 fill-current" aria-hidden="true" />
+                    {livesLeft}
+                  </span>
+                )}
+                {!isTurn && !isOnline && <span>{game.scores[seat].toLocaleString()}</span>}
+              </>
+            )}
           </span>
         </div>
       </div>
@@ -1041,8 +1175,8 @@ export function GameBoardScreen({
           </div>
         </header>
 
-        {/* Compact Difficulty Selector (Host / Offline can switch anytime) */}
-        <div className="flex items-center justify-center">
+        {/* Compact Difficulty Selector + Audio Unlock Banner */}
+        <div className="flex items-center justify-center gap-2 flex-wrap">
           {!isOnline || isHost ? (
             <div
               className="inline-flex items-center gap-1 p-0.5 rounded-full bg-dark-surface-container-high/90 border border-light-secondary-container/80 shadow-[0_2px_0_0_rgba(0,0,0,0.3)]"
@@ -1062,7 +1196,7 @@ export function GameBoardScreen({
                       sound.click(true);
                       onChangeDifficulty?.(level);
                       setTurnTimer(meta.turnSeconds);
-                      setToastText(`Difficulty: ${meta.label} (${meta.shortHint})`);
+                      setToastText(`Turn clock: ${meta.turnSeconds}s (${meta.label})`);
                     }}
                     className={`min-h-[28px] px-3 rounded-full font-label text-[11px] transition-colors whitespace-nowrap cursor-pointer ${
                       active
@@ -1079,8 +1213,17 @@ export function GameBoardScreen({
             <span
               className={`px-3 py-1 rounded-full border font-label text-[11px] ${DIFFICULTY_META[room.difficulty].badgeClass}`}
             >
-              {DIFFICULTY_META[room.difficulty].label} · {DIFFICULTY_META[room.difficulty].turnSeconds}s turns
+              {DIFFICULTY_META[room.difficulty].label} · {room.turnSeconds}s turns
             </span>
+          )}
+          {isOnline && voiceSnap?.audioBlocked && (
+            <button
+              type="button"
+              onClick={() => voiceRoomManager.unlockAudio()}
+              className="px-3 py-1 rounded-full bg-voice-live text-white border border-white font-label text-[11px] cursor-pointer animate-pulse"
+            >
+              Tap to Hear Room
+            </button>
           )}
         </div>
 

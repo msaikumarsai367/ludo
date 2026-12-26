@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
-  AudioLines,
   Bot,
   Check,
+  Copy,
   Globe,
   Hand,
   Mic,
@@ -15,8 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { ASSETS, DIFFICULTY_META, DIFFICULTY_ORDER } from '../data/assets';
+import type { FriendEntry } from '../game/friendsService';
 import type { GameDifficulty, GameMode, PlayerCount, VoiceMode } from '../game/types';
-import { extractRoomCode } from '../utils/invite';
+import { copyTextSafe, extractRoomCode } from '../utils/invite';
 import { useAuth } from './AuthContext';
 import { Avatar } from './Avatar';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -26,7 +27,7 @@ interface HomeScreenProps {
   voiceMode: VoiceMode;
   playerCount: PlayerCount;
   difficulty: GameDifficulty;
-  liveOnlineRoomsCount?: number;
+  friends: FriendEntry[];
   joinError?: string;
   invitedCode?: string | null;
   onDismissInvite?: () => void;
@@ -39,13 +40,11 @@ interface HomeScreenProps {
     voiceMode?: VoiceMode;
     playerCount?: PlayerCount;
     difficulty?: GameDifficulty;
-    isPublic?: boolean;
   }) => void;
   onJoinByCode: (code: string) => void;
-  onPullUpChair: () => void;
   onQuickPlayOffline?: (mode: GameMode, count: PlayerCount, label: string) => void;
-  onSelectMode: (mode: GameMode, count?: PlayerCount) => void;
-  onOpenLobbies: () => void;
+  onOpenFriends: () => void;
+  onInviteFriend: (friend: FriendEntry) => void;
 }
 
 type LobbyChoice = '4p' | '2v2' | '5p';
@@ -145,7 +144,7 @@ export function HomeScreen({
   voiceMode,
   playerCount,
   difficulty,
-  liveOnlineRoomsCount = 0,
+  friends,
   joinError = '',
   invitedCode = null,
   onDismissInvite,
@@ -154,14 +153,14 @@ export function HomeScreen({
   onDifficultyChange,
   onCreateRoom,
   onJoinByCode,
-  onPullUpChair,
   onQuickPlayOffline,
-  onSelectMode,
-  onOpenLobbies,
+  onOpenFriends,
+  onInviteFriend,
 }: HomeScreenProps) {
   const { user, profile } = useAuth();
   const [roomCode, setRoomCode] = useState(invitedCode ?? '');
   const [codeError, setCodeError] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
   const [friendsTab, setFriendsTab] = useState<FriendsTab>(invitedCode ? 'join' : 'create');
   const [lobbyChoice, setLobbyChoice] = useState<LobbyChoice>(playerCount === 5 ? '5p' : '4p');
   const friendsPanelRef = useRef<HTMLElement>(null);
@@ -212,17 +211,20 @@ export function HomeScreen({
   const handleComputerClick = () => {
     if (onQuickPlayOffline) {
       onQuickPlayOffline('classic', effectiveCount, 'vs Computer');
-    } else {
-      onSelectMode('classic', effectiveCount);
     }
   };
 
   const handlePassNPlayClick = () => {
     if (onQuickPlayOffline) {
       onQuickPlayOffline('classic', effectiveCount, 'Pass & Play');
-    } else {
-      onSelectMode('classic', effectiveCount);
     }
+  };
+
+  const handleCopyFriendCode = async () => {
+    if (!profile?.friendCode) return;
+    await copyTextSafe(profile.friendCode);
+    setCopiedCode(true);
+    window.setTimeout(() => setCopiedCode(false), 1800);
   };
 
   const handleJoinSubmit = (e: FormEvent) => {
@@ -305,11 +307,9 @@ export function HomeScreen({
               </span>
             </span>
             <span className="font-mono text-[12px] text-[#FDE68A] tabular-nums">
-              {user
-                ? liveOnlineRoomsCount > 0
-                  ? `${liveOnlineRoomsCount} live online`
-                  : 'Online ready'
-                : 'Play & talk live'}
+              {user && profile?.friendCode
+                ? `ID: ${profile.friendCode}`
+                : 'Friends & Voice'}
             </span>
           </div>
 
@@ -356,11 +356,11 @@ export function HomeScreen({
             </div>
           )}
 
-          {/* Classic Ludo Mode Cards — Row 1: ONLINE, TEAM UP, FRIENDS (with Mic badge) */}
+          {/* Classic Ludo Mode Cards — Row 1: ONLINE (Join Code), TEAM UP, FRIENDS (with Mic badge) */}
           <div className="relative grid grid-cols-3 gap-2.5 sm:gap-3">
             <button
               type="button"
-              onClick={onOpenLobbies}
+              onClick={() => scrollToFriendsPanel('join')}
               className="group relative flex flex-col items-center justify-between gap-2 p-2.5 sm:p-3 rounded-2xl bg-gradient-to-b from-[#60A5FA]/35 via-[#1D4ED8]/70 to-[#0B2C78] border-2 border-[#F5B82E] shadow-[0_4px_0_#92400E] active:translate-y-[2px] active:shadow-[0_2px_0_#92400E] transition-transform cursor-pointer"
             >
               <span className="w-11 h-11 rounded-xl bg-gradient-to-b from-[#22C55E] to-[#15803D] border-2 border-white/90 flex items-center justify-center shadow-md group-hover:scale-105 transition-transform">
@@ -458,7 +458,7 @@ export function HomeScreen({
           </h2>
           <button
             type="button"
-            onClick={() => onSelectMode('classic', 5)}
+            onClick={() => scrollToFriendsPanel('create', '5p')}
             className="text-left p-gutter-md rounded-2xl bg-light-surface-container-lowest border-[1.5px] border-light-outline-variant shadow-[0_2px_0_0_rgba(24,28,31,0.08)] hover:border-seat-purple transition-colors flex items-center gap-3 cursor-pointer"
           >
             <span className="w-9 h-9 shrink-0 rounded-xl bg-seat-purple-tint text-seat-purple flex items-center justify-center">
@@ -476,7 +476,14 @@ export function HomeScreen({
 
           <button
             type="button"
-            onClick={() => onSelectMode('quick', 4)}
+            onClick={() =>
+              onCreateRoom({
+                playerCount: 4,
+                mode: 'quick',
+                voiceMode,
+                difficulty: 'hard',
+              })
+            }
             className="text-left p-gutter-md rounded-2xl bg-light-surface-container-lowest border-[1.5px] border-light-outline-variant shadow-[0_2px_0_0_rgba(24,28,31,0.08)] hover:border-seat-amber transition-colors flex items-center gap-3 cursor-pointer"
           >
             <span className="w-9 h-9 shrink-0 rounded-xl bg-seat-amber-tint text-seat-amber flex items-center justify-center">
@@ -487,7 +494,7 @@ export function HomeScreen({
                 Quick Rush
               </p>
               <p className="font-body text-[12px] text-light-on-surface-variant truncate">
-                2 coins · Fast turns
+                2 coins · 15s turns
               </p>
             </div>
           </button>
@@ -708,57 +715,89 @@ export function HomeScreen({
           </div>
         </section>
 
-        {/* Active Friend Tables Strip */}
-        <section className="flex flex-col gap-gutter-sm" aria-labelledby="friends-tables-heading">
+        {/* Real Personal Friends List Strip */}
+        <section className="flex flex-col gap-gutter-sm" aria-labelledby="friends-list-heading">
           <div className="flex items-center justify-between">
-            <h2 id="friends-tables-heading" className="font-title text-title-md text-light-on-surface">
-              Friends on mic now
+            <h2 id="friends-list-heading" className="font-title text-title-md text-light-on-surface">
+              My Friends ({friends.length})
             </h2>
-            <span className="font-label text-label-sm text-voice-live flex items-center gap-gutter-xs">
-              <AudioLines className="w-3.5 h-3.5" aria-hidden="true" />
-              2 tables live
-            </span>
+            <button
+              type="button"
+              onClick={onOpenFriends}
+              className="font-label text-label-sm text-light-primary hover:underline cursor-pointer"
+            >
+              Manage
+            </button>
           </div>
 
           <article className="p-gutter-lg rounded-2xl bg-light-surface-container-lowest border-[1.5px] border-light-outline-variant shadow-[0_2px_0_0_rgba(24,28,31,0.08)] flex flex-col gap-gutter-md">
-            <div className="flex items-start justify-between gap-gutter-sm">
-              <div className="flex flex-col gap-gutter-xs min-w-0">
-                <div className="flex flex-wrap items-center gap-gutter-sm">
-                  <h3 className="font-title text-title-md text-light-on-surface truncate">
-                    Midnight Chai Table
-                  </h3>
-                  <span className="font-mono text-mono-sm text-light-primary bg-seat-blue-tint px-gutter-sm py-0.5 rounded-sm tabular-nums shrink-0">
-                    VOX-842
-                  </span>
+            {user && profile?.friendCode && (
+              <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-light-outline-variant">
+                <div className="min-w-0">
+                  <p className="font-label text-[11px] uppercase tracking-wider text-light-on-surface-variant">
+                    My Friend Code
+                  </p>
+                  <p className="font-mono text-mono-md text-light-primary tabular-nums">
+                    {profile.friendCode}
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleCopyFriendCode}
+                  className="min-h-[34px] inline-flex items-center gap-1 px-3 rounded-full bg-seat-blue-tint text-light-primary border border-seat-blue font-label text-label-sm cursor-pointer whitespace-nowrap"
+                >
+                  {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedCode ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+            )}
+
+            {friends.length === 0 ? (
+              <div className="flex items-center justify-between gap-3">
                 <p className="font-body text-body-md text-light-on-surface-variant">
-                  Maya &amp; Kiran talking · 1 seat open
+                  {user
+                    ? 'Add friends by Friend Code to invite them directly.'
+                    : 'Sign in with Google to use Friend Codes & your friends list.'}
                 </p>
+                <button
+                  type="button"
+                  onClick={onOpenFriends}
+                  className="shrink-0 min-h-[38px] px-4 rounded-full bg-light-primary text-white font-label text-label-sm cursor-pointer whitespace-nowrap"
+                >
+                  Add Friend
+                </button>
               </div>
-              <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-1 rounded-full bg-voice-live-tint text-voice-live border-[1.5px] border-voice-live shrink-0 whitespace-nowrap">
-                <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                <span className="font-label text-label-sm">Open Mic</span>
-              </span>
-            </div>
-
-            <div className="flex items-center justify-between gap-gutter-md">
-              <div className="flex items-center -space-x-2">
-                <Avatar src={ASSETS.avatarMaya} alt="Maya" seat="red" sizeClass="w-8 h-8" />
-                <Avatar src={ASSETS.avatarKiran} alt="Kiran" seat="green" sizeClass="w-8 h-8" />
-                <Avatar src={ASSETS.avatarZara} alt="Zara" seat="amber" sizeClass="w-8 h-8" />
-                <div className="w-8 h-8 rounded-full border-[1.5px] border-dashed border-light-outline-variant bg-light-surface-container-low flex items-center justify-center">
-                  <span className="font-label text-label-sm text-light-on-surface-variant">+1</span>
-                </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {friends.slice(0, 4).map((friend) => (
+                  <div key={friend.uid} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Avatar
+                        src={friend.photoURL || ASSETS.avatarMaya}
+                        alt={friend.displayName}
+                        seat="blue"
+                        sizeClass="w-8 h-8 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-label text-label-sm text-light-on-surface truncate">
+                          {friend.displayName}
+                        </p>
+                        <p className="font-mono text-[11px] text-light-on-surface-variant truncate">
+                          {friend.friendCode}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onInviteFriend(friend)}
+                      className="shrink-0 min-h-[34px] px-3 rounded-full bg-light-primary text-white font-label text-label-sm cursor-pointer whitespace-nowrap"
+                    >
+                      Invite
+                    </button>
+                  </div>
+                ))}
               </div>
-
-              <button
-                type="button"
-                onClick={onPullUpChair}
-                className="min-h-[40px] inline-flex items-center justify-center gap-gutter-xs px-gutter-lg py-gutter-sm rounded-full bg-light-primary text-light-on-primary border-[1.5px] border-light-primary shadow-[0_3px_0_0_rgba(0,38,130,0.35)] hover:bg-light-primary-container active:translate-y-[2px] active:shadow-none transition-transform whitespace-nowrap cursor-pointer"
-              >
-                <span className="font-label text-label-lg">Pull Up Chair</span>
-              </button>
-            </div>
+            )}
           </article>
         </section>
       </div>

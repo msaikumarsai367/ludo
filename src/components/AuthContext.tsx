@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 import { doc, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import { makeFriendCodeFromUid, publishMyFriendCode } from '../game/friendsService';
 
 export interface UserProfile {
   uid: string;
@@ -16,6 +17,7 @@ export interface UserProfile {
   handle: string;
   email: string;
   photoURL: string;
+  friendCode: string;
   wins: number;
   matchesPlayed: number;
 }
@@ -70,10 +72,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const email = clampStr(firebaseUser.email || '', 120, 'player@ludovox.app');
     const handle = clampStr(makeHandle(displayName, email), 24, '@player');
     const photoURL = safePhotoUrl(firebaseUser.photoURL);
+    const derivedFriendCode = makeFriendCodeFromUid(uid);
 
     // If token isn't verified yet, set a local fallback without issuing a denied write
     if (!firebaseUser.emailVerified) {
-      setProfile({ uid, displayName, handle, email, photoURL, wins: 0, matchesPlayed: 0 });
+      setProfile({
+        uid,
+        displayName,
+        handle,
+        email,
+        photoURL,
+        friendCode: derivedFriendCode,
+        wins: 0,
+        matchesPlayed: 0,
+      });
       return Promise.resolve();
     }
 
@@ -96,6 +108,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               handle,
               email,
               photoURL,
+              friendCode: derivedFriendCode,
               wins: 0,
               matchesPlayed: 0,
               createdAt: serverTimestamp(),
@@ -107,6 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               handle,
               email,
               photoURL,
+              friendCode: derivedFriendCode,
               wins: 0,
               matchesPlayed: 0,
             };
@@ -119,8 +133,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const nextHandle = typeof data.handle === 'string' ? data.handle : handle;
           const nextEmail = typeof data.email === 'string' ? data.email : email;
           const nextPhoto = typeof data.photoURL === 'string' ? data.photoURL : photoURL;
+          const nextFriendCode =
+            typeof data.friendCode === 'string' && data.friendCode.length >= 4
+              ? data.friendCode
+              : derivedFriendCode;
 
-          // Only update when Google profile fields actually changed and doc matches schema
+          // Only update when Google profile fields or friendCode actually need syncing
           const hasCoreFields =
             typeof data.uid === 'string' &&
             typeof data.email === 'string' &&
@@ -130,12 +148,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
           if (
             hasCoreFields &&
-            (data.displayName !== displayName || (photoURL && data.photoURL !== photoURL))
+            (data.displayName !== displayName ||
+              (photoURL && data.photoURL !== photoURL) ||
+              data.friendCode !== nextFriendCode)
           ) {
             currentOp = OperationType.UPDATE;
             tx.update(ref, {
               displayName,
               photoURL,
+              friendCode: nextFriendCode,
               updatedAt: serverTimestamp(),
             });
             return {
@@ -144,6 +165,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               handle: nextHandle,
               email: nextEmail,
               photoURL,
+              friendCode: nextFriendCode,
               wins: existingWins,
               matchesPlayed: existingMatches,
             };
@@ -155,9 +177,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             handle: nextHandle,
             email: nextEmail,
             photoURL: nextPhoto,
+            friendCode: nextFriendCode,
             wins: existingWins,
             matchesPlayed: existingMatches,
           };
+        });
+
+        await publishMyFriendCode({
+          uid: synced.uid,
+          friendCode: synced.friendCode,
+          displayName: synced.displayName,
+          handle: synced.handle,
+          photoURL: synced.photoURL,
         });
 
         if (auth.currentUser?.uid === uid) {
@@ -167,7 +198,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         console.warn('Profile sync warning:', err);
         if (auth.currentUser?.uid === uid) {
           setProfile((prev) =>
-            prev ?? { uid, displayName, handle, email, photoURL, wins: 0, matchesPlayed: 0 }
+            prev ?? {
+              uid,
+              displayName,
+              handle,
+              email,
+              photoURL,
+              friendCode: derivedFriendCode,
+              wins: 0,
+              matchesPlayed: 0,
+            }
           );
         }
         handleFirestoreError(err, currentOp, path);

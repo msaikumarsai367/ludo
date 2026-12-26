@@ -109,9 +109,8 @@ export function RoomScreen({
   };
 
   const handleFillOpenSeat = (seatColor: SeatColor) => {
-    if (isOnline && onAddBotOnline) {
-      if (!isHost) return;
-      onAddBotOnline(seatColor);
+    if (isOnline) {
+      setShowInviteModal(true);
       return;
     }
     onUpdateRoom((prev) => ({
@@ -246,30 +245,43 @@ export function RoomScreen({
 
         {/* 4 or 5 Seat Voice Lounge Grid */}
         <section className="flex flex-col gap-gutter-sm" aria-labelledby="seats-heading">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <h2 id="seats-heading" className="font-title text-title-md text-light-on-surface">
               Table Seats ({filledCount}/{room.playerCount})
             </h2>
-            <button
-              type="button"
-              onClick={onToggleLiveMic}
-              className={`font-label text-label-sm flex items-center gap-gutter-xs px-3 py-1 rounded-full border cursor-pointer ${
-                micStatus === 'live'
-                  ? 'bg-voice-live-tint text-voice-live border-voice-live'
-                  : micStatus === 'denied'
-                  ? 'bg-seat-red-tint text-seat-red border-seat-red'
-                  : 'bg-seat-blue-tint text-light-primary border-seat-blue'
-              }`}
-            >
-              <Volume2 className="w-4 h-4" aria-hidden="true" />
-              {micStatus === 'denied'
-                ? 'Mic blocked'
-                : micStatus === 'live'
-                ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
-                  ? `Voice live (${voiceSnap.connectedPeerUids.length})`
-                  : 'Mic ON · Ready'
-                : 'Tap to enable mic'}
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {isOnline && voiceSnap?.audioBlocked && (
+                <button
+                  type="button"
+                  onClick={() => onToggleLiveMic()}
+                  className="font-label text-label-sm px-3 py-1 rounded-full bg-voice-live text-white border border-voice-live animate-pulse cursor-pointer"
+                >
+                  Tap to Hear Room
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onToggleLiveMic}
+                className={`font-label text-label-sm flex items-center gap-gutter-xs px-3 py-1 rounded-full border cursor-pointer ${
+                  micStatus === 'live'
+                    ? 'bg-voice-live-tint text-voice-live border-voice-live'
+                    : micStatus === 'denied'
+                    ? 'bg-seat-red-tint text-seat-red border-seat-red'
+                    : 'bg-seat-blue-tint text-light-primary border-seat-blue'
+                }`}
+              >
+                <Volume2 className="w-4 h-4" aria-hidden="true" />
+                {micStatus === 'denied'
+                  ? 'Mic blocked'
+                  : micStatus === 'live'
+                  ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
+                    ? `Voice live (${voiceSnap.connectedPeerUids.length})`
+                    : voiceSnap && voiceSnap.totalRemotePeers > 0
+                    ? 'Connecting voice...'
+                    : 'Mic ON · Ready'
+                  : 'Tap to enable mic'}
+              </button>
+            </div>
           </div>
 
           <div
@@ -285,10 +297,10 @@ export function RoomScreen({
                   <button
                     key={seat.seat}
                     type="button"
-                    disabled={!canEditConfig}
+                    disabled={!isOnline && !canEditConfig}
                     onClick={() => handleFillOpenSeat(seat.seat)}
                     className={`h-full min-h-[146px] p-gutter-md rounded-lg bg-light-surface-container-low border-[1.5px] border-dashed border-light-outline-variant transition-colors flex flex-col items-center justify-center text-center gap-gutter-sm ${
-                      canEditConfig
+                      isOnline || canEditConfig
                         ? 'hover:bg-light-surface-container hover:border-seat-amber cursor-pointer'
                         : 'opacity-80 cursor-default'
                     }`}
@@ -299,7 +311,7 @@ export function RoomScreen({
                     <div className="flex flex-col gap-0.5">
                       <span className="font-label text-label-lg text-light-on-surface">Open Seat</span>
                       <span className="font-label text-label-sm text-light-on-surface-variant">
-                        {canEditConfig ? `Tap to add ${seat.name} bot` : 'Waiting for friend'}
+                        {isOnline ? 'Invite friend (skipped if empty)' : `Tap to add ${seat.name} bot`}
                       </span>
                     </div>
                   </button>
@@ -516,14 +528,20 @@ export function RoomScreen({
             >
               <Play className="w-5 h-5 fill-current" aria-hidden="true" />
               <span className="font-label text-label-lg">
-                {filledCount <= 1
+                {isOnline
+                  ? filledCount <= 1
+                    ? 'Start (1 Player)'
+                    : `Start Game (${filledCount} Ready)`
+                  : filledCount <= 1
                   ? 'Start Now (vs Bots)'
                   : `Start Game (${filledCount} Ready)`}
               </span>
             </button>
             {filledCount < room.playerCount && (
               <p className="font-body text-[12px] text-light-on-surface-variant text-center">
-                No need to wait — empty seats fill with bots automatically
+                {isOnline
+                  ? 'Empty seats are skipped (no bots). Absent players get 5 lives.'
+                  : 'Empty seats fill with bots automatically'}
               </p>
             )}
           </div>

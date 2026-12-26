@@ -12,13 +12,12 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { ASSETS, DEFAULT_SEATS, DIFFICULTY_META, MODE_LABELS } from '../data/assets';
+import { ASSETS, DEFAULT_SEATS, DIFFICULTY_META } from '../data/assets';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { getTurnOrder } from './ludoEngine';
 import type {
   GameDifficulty,
   GameMode,
-  LobbyTable,
   LudoGameState,
   PlayerCount,
   PlayerSeat,
@@ -29,6 +28,8 @@ import type {
   VoiceMode,
 } from './types';
 import type { UserProfile } from '../components/AuthContext';
+
+export const MAX_OFFLINE_LIVES = 5;
 
 export interface OnlineSeatDoc {
   uid: string;
@@ -68,6 +69,9 @@ export interface OnlineRoomDoc {
   tokens: Record<string, number[]>;
   scores: Record<string, number>;
   captures: Record<string, number>;
+  lives?: Record<string, number>;
+  absentSeats?: Record<string, boolean>;
+  turnDeadline?: number;
 }
 
 const VALID_CODE_RE = /^[A-Z0-9-]+$/;
@@ -92,16 +96,20 @@ function defaultTokensMap(mode: GameMode): Record<string, number[]> {
 export function onlineDocToRoomConfig(docData: OnlineRoomDoc, currentUid?: string): RoomConfig {
   const seatsList: PlayerSeat[] = DEFAULT_SEATS.map((fallback) => {
     const remote = docData.seats[fallback.seat];
-    if (!remote) {
+    if (!remote || !remote.uid) {
       return {
         ...fallback,
         isEmpty: true,
         isHost: false,
         isHuman: false,
-        isBot: true,
+        isBot: false,
+        isMuted: true,
+        isSpeaking: false,
+        isReady: false,
+        score: 0,
+        captures: 0,
       };
     }
-    const isOccupied = remote.uid.length > 0 || remote.isBot;
     return {
       seat: fallback.seat,
       name: remote.name || fallback.name,
@@ -109,12 +117,12 @@ export function onlineDocToRoomConfig(docData: OnlineRoomDoc, currentUid?: strin
       avatarUrl: remote.avatarUrl || fallback.avatarUrl,
       isHuman: !!currentUid && remote.uid === currentUid,
       isHost: remote.uid !== '' && remote.uid === docData.hostUid,
-      isBot: remote.isBot,
-      isEmpty: !isOccupied,
+      isBot: false,
+      isEmpty: false,
       isMuted: remote.isMuted,
-      isSpeaking: !remote.isMuted,
+      isSpeaking: false,
       isReady: remote.isReady,
-      score: docData.scores[fallback.seat] ?? fallback.score,
+      score: docData.scores[fallback.seat] ?? 0,
       captures: docData.captures[fallback.seat] ?? 0,
     };
   });
@@ -131,27 +139,13 @@ export function onlineDocToRoomConfig(docData: OnlineRoomDoc, currentUid?: strin
   };
 }
 
-export function onlineDocToLobbyTable(docData: OnlineRoomDoc): LobbyTable {
+export function getActiveOnlineTurnOrder(docData: OnlineRoomDoc): SeatColor[] {
   const order = getTurnOrder(docData.playerCount);
-  const filled = order.filter((seat) => {
+  const absent = docData.absentSeats ?? {};
+  return order.filter((seat) => {
     const s = docData.seats[seat];
-    return !!s && (s.uid.length > 0 || s.isBot);
+    return !!s && s.uid.length > 0 && !absent[seat];
   });
-
-  return {
-    id: `online-${docData.code}`,
-    code: docData.code,
-    name: docData.name,
-    hostHandle: docData.hostHandle,
-    mode: docData.mode,
-    modeLabel: `${docData.playerCount}P ${MODE_LABELS[docData.mode].title}`,
-    playerCount: docData.playerCount,
-    voiceMode: docData.voiceMode,
-    difficulty: docData.difficulty ?? 'medium',
-    turnSeconds: docData.turnSeconds,
-    filledSeats: filled.length > 0 ? filled : ['blue'],
-    description: `Live · Host ${docData.hostHandle} · ${docData.status === 'playing' ? 'In game' : 'Waiting'}`,
-  };
 }
 
 export function tokensRecordFromSteps(stepsMap: Record<string, number[]>): Record<SeatColor, TokenState[]> {
@@ -184,13 +178,13 @@ export async function createOnlineRoom(params: {
   playerCount: PlayerCount;
   voiceMode: VoiceMode;
   difficulty: GameDifficulty;
-  isPublic: boolean;
   host: UserProfile;
 }): Promise<OnlineRoomDoc> {
   const code = sanitizeRoomCode(params.code);
   const effectiveMode: GameMode =
     params.playerCount === 5 && params.mode === '2v2' ? 'classic' : params.mode;
   const path = `rooms/${code}`;
+  const turnSeconds = params.difficulty === 'hard' ? 15 : 20;
 
   const seats: Record<string, OnlineSeatDoc> = {
     blue: {
@@ -206,16 +200,16 @@ export async function createOnlineRoom(params: {
 
   const payload: OnlineRoomDoc = {
     code,
-    name: (params.name.trim() || 'Online Voice Table').slice(0, 40),
+    name: (params.name.trim() || 'Friends Voice Room').slice(0, 40),
     hostUid: params.host.uid,
     hostHandle: params.host.handle.slice(0, 24),
-    isPublic: params.isPublic,
+    isPublic: false,
     status: 'waiting',
     mode: effectiveMode,
     playerCount: params.playerCount,
     voiceMode: params.voiceMode,
     difficulty: params.difficulty,
-    turnSeconds: DIFFICULTY_META[params.difficulty].turnSeconds,
+    turnSeconds,
     currentTurn: 'blue',
     diceValue: 6,
     phase: 'ROLL',
@@ -232,6 +226,9 @@ export async function createOnlineRoom(params: {
     tokens: defaultTokensMap(effectiveMode),
     scores: { blue: 0, red: 0, green: 0, amber: 0, purple: 0 },
     captures: { blue: 0, red: 0, green: 0, amber: 0, purple: 0 },
+    lives: { blue: MAX_OFFLINE_LIVES },
+    absentSeats: {},
+    turnDeadline: 0,
   };
 
   try {
@@ -259,7 +256,6 @@ export async function joinOnlineRoomByCode(
     if (!snap.exists()) return null;
     const data = snap.data() as OnlineRoomDoc;
 
-    // Already seated? Return existing seat cleanly
     const order = getTurnOrder(data.playerCount);
     const existingSeat = order.find((seat) => data.seats[seat]?.uid === user.uid);
     if (existingSeat) {
@@ -270,8 +266,7 @@ export async function joinOnlineRoomByCode(
       return null;
     }
 
-    // Find first open seat not occupied by a human
-    const openSeat = order.find((seat) => !data.seats[seat] || (!data.seats[seat].uid && !data.seats[seat].isBot));
+    const openSeat = order.find((seat) => !data.seats[seat] || !data.seats[seat].uid);
     if (!openSeat) return null;
 
     const updatedSeats = {
@@ -287,16 +282,21 @@ export async function joinOnlineRoomByCode(
       },
     };
     const updatedMembers = [...data.memberUids, user.uid].slice(0, 5);
+    const updatedLives: Record<string, number> = {
+      ...(data.lives ?? {}),
+      [openSeat]: MAX_OFFLINE_LIVES,
+    };
 
     await updateDoc(ref, {
       memberUids: updatedMembers,
       seats: updatedSeats,
-      lastEvent: `${user.handle} joined the table`,
+      lives: updatedLives,
+      lastEvent: `${user.handle} joined the room`,
       updatedAt: serverTimestamp(),
     });
 
     return {
-      doc: { ...data, memberUids: updatedMembers, seats: updatedSeats },
+      doc: { ...data, memberUids: updatedMembers, seats: updatedSeats, lives: updatedLives },
       mySeat: openSeat,
     };
   } catch (err) {
@@ -304,38 +304,14 @@ export async function joinOnlineRoomByCode(
   }
 }
 
-export async function addBotToOnlineRoom(
-  roomDoc: OnlineRoomDoc,
-  seat: SeatColor
-): Promise<void> {
-  const fallback = DEFAULT_SEATS.find((s) => s.seat === seat);
-  if (!fallback) return;
-  const path = `rooms/${roomDoc.code}`;
-  try {
-    await updateDoc(doc(db, 'rooms', roomDoc.code), {
-      seats: {
-        ...roomDoc.seats,
-        [seat]: {
-          uid: '',
-          name: fallback.name,
-          handle: fallback.handle,
-          avatarUrl: fallback.avatarUrl,
-          isBot: true,
-          isMuted: false,
-          isReady: true,
-        },
-      },
-      lastEvent: `${fallback.handle} added to seat`,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
-}
-
 export async function updateOnlineRoomConfig(
   code: string,
-  patch: Partial<Pick<OnlineRoomDoc, 'mode' | 'playerCount' | 'voiceMode' | 'turnSeconds' | 'difficulty' | 'seats' | 'tokens' | 'lastEvent'>>
+  patch: Partial<
+    Pick<
+      OnlineRoomDoc,
+      'mode' | 'playerCount' | 'voiceMode' | 'turnSeconds' | 'difficulty' | 'seats' | 'tokens' | 'lastEvent'
+    >
+  >
 ): Promise<void> {
   const path = `rooms/${code}`;
   try {
@@ -353,11 +329,12 @@ export async function updateOnlineDifficulty(
   difficulty: GameDifficulty
 ): Promise<void> {
   const path = `rooms/${code}`;
+  const turnSeconds = difficulty === 'hard' ? 15 : 20;
   try {
     await updateDoc(doc(db, 'rooms', code), {
       difficulty,
-      turnSeconds: DIFFICULTY_META[difficulty].turnSeconds,
-      lastEvent: `Difficulty set to ${DIFFICULTY_META[difficulty].label}`,
+      turnSeconds,
+      lastEvent: `Turn clock set to ${turnSeconds}s (${DIFFICULTY_META[difficulty].label})`,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -365,32 +342,40 @@ export async function updateOnlineDifficulty(
   }
 }
 
+/**
+ * Starts a real online Ludo match with ONLY the human players who joined.
+ * Absent/empty seats are left empty (NO bots added) and skipped during turns.
+ */
 export async function startOnlineMatch(roomDoc: OnlineRoomDoc): Promise<void> {
   const path = `rooms/${roomDoc.code}`;
-  // Auto-fill any empty seats with friendly bots so the table is ready immediately
   const order = getTurnOrder(roomDoc.playerCount);
-  const filledSeats: Record<string, OnlineSeatDoc> = { ...roomDoc.seats };
-  for (const seat of order) {
-    if (!filledSeats[seat]) {
-      const fb = DEFAULT_SEATS.find((s) => s.seat === seat)!;
-      filledSeats[seat] = {
-        uid: '',
-        name: fb.name,
-        handle: fb.handle,
-        avatarUrl: fb.avatarUrl,
-        isBot: true,
-        isMuted: seat === 'green',
-        isReady: true,
-      };
-    }
+  const humanSeats = order.filter((seat) => !!roomDoc.seats[seat]?.uid);
+  const seatedLives: Record<string, number> = {};
+  const cleanedSeats: Record<string, OnlineSeatDoc> = {};
+
+  for (const seat of humanSeats) {
+    cleanedSeats[seat] = { ...roomDoc.seats[seat], isBot: false };
+    seatedLives[seat] = MAX_OFFLINE_LIVES;
   }
+
+  const firstTurn: SeatColor = humanSeats[0] ?? 'blue';
+  const turnSeconds = roomDoc.turnSeconds >= 10 && roomDoc.turnSeconds <= 25 ? roomDoc.turnSeconds : 20;
+  const turnDeadline = Date.now() + turnSeconds * 1000;
 
   try {
     await updateDoc(doc(db, 'rooms', roomDoc.code), {
       status: 'playing',
-      seats: filledSeats,
+      currentTurn: firstTurn,
+      seats: cleanedSeats,
+      lives: seatedLives,
+      absentSeats: {},
+      turnSeconds,
+      turnDeadline,
       tokens: defaultTokensMap(roomDoc.mode),
-      lastEvent: 'Online match started!',
+      lastEvent:
+        humanSeats.length === 1
+          ? 'Match started (waiting players skipped)'
+          : `Match started with ${humanSeats.length} players!`,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -401,6 +386,7 @@ export async function startOnlineMatch(roomDoc: OnlineRoomDoc): Promise<void> {
 export async function pushOnlineMove(
   code: string,
   gameState: LudoGameState,
+  turnSeconds: number,
   moveMeta?: {
     lastMoveId: number;
     lastMovedSeat: SeatColor;
@@ -423,6 +409,7 @@ export async function pushOnlineMove(
     tokens: stepsMapFromTokens(gameState.tokens),
     scores: gameState.scores,
     captures: gameState.captures,
+    turnDeadline: gameState.phase === 'GAME_OVER' ? 0 : Date.now() + turnSeconds * 1000,
     updatedAt: serverTimestamp(),
   };
 
@@ -436,6 +423,51 @@ export async function pushOnlineMove(
   try {
     await updateDoc(doc(db, 'rooms', code), payload);
   } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+/**
+ * Deducts 1 offline/timeout life (starting from 5) when a player misses their
+ * 15s/20s turn. When lives reach 0, marks the seat absent (skipped, no bot)
+ * and declares the last active player winner if only 1 remains.
+ */
+export async function passOfflineTurn(params: {
+  roomDoc: OnlineRoomDoc;
+  timedOutSeat: SeatColor;
+  timedOutName: string;
+  nextLives: Record<string, number>;
+  nextAbsent: Record<string, boolean>;
+  nextTurn: SeatColor;
+  winnerSeat: SeatColor | null;
+}): Promise<void> {
+  const { roomDoc, timedOutSeat, timedOutName, nextLives, nextAbsent, nextTurn, winnerSeat } = params;
+  const remaining = nextLives[timedOutSeat] ?? 0;
+  const path = `rooms/${roomDoc.code}`;
+  const turnSeconds = roomDoc.turnSeconds >= 10 && roomDoc.turnSeconds <= 25 ? roomDoc.turnSeconds : 20;
+
+  const lastEvent = winnerSeat
+    ? `${timedOutName} ran out of lives — ${winnerSeat} wins!`
+    : remaining <= 0
+    ? `${timedOutName} out (0/5 lives) — skipped!`
+    : `${timedOutName} missed turn (${remaining}/${MAX_OFFLINE_LIVES} lives left)`;
+
+  try {
+    await updateDoc(doc(db, 'rooms', roomDoc.code), {
+      status: winnerSeat ? 'finished' : 'playing',
+      phase: winnerSeat ? 'GAME_OVER' : 'ROLL',
+      winner: winnerSeat ?? '',
+      currentTurn: winnerSeat ?? nextTurn,
+      hasRolled: false,
+      consecutiveSixes: 0,
+      lives: nextLives,
+      absentSeats: nextAbsent,
+      turnDeadline: winnerSeat ? 0 : Date.now() + turnSeconds * 1000,
+      lastEvent: lastEvent.slice(0, 140),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Could not pass timed-out turn:', err);
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -458,12 +490,16 @@ export function subscribeOnlineRoom(
   );
 }
 
-export function subscribePublicLobbies(
+/**
+ * Subscribe only to rooms the current user is seated in (never global lobbies).
+ */
+export function subscribeMyRooms(
+  myUid: string,
   onData: (rooms: OnlineRoomDoc[]) => void,
   onError?: (err: unknown) => void
 ): Unsubscribe {
   const path = 'rooms';
-  const q = query(collection(db, path), where('isPublic', '==', true), limit(25));
+  const q = query(collection(db, path), where('memberUids', 'array-contains', myUid), limit(10));
   return onSnapshot(
     q,
     (snapshot) => {
