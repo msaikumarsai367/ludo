@@ -66,7 +66,7 @@ export function GoogleSignInButton({
         <span>{signingIn ? 'Signing in...' : label}</span>
       </button>
       {authError && !compact && (
-        <p className="font-body text-label-sm text-light-error pl-2" role="alert">
+        <p className="font-body text-label-sm text-light-error pl-2 break-words" role="alert">
           {authError}
         </p>
       )}

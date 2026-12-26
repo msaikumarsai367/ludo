@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -179,6 +181,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user) {
+          syncProfile(result.user).catch(() => {});
+        }
+      })
+      .catch((err: unknown) => {
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthError(
+            `This domain (${window.location.hostname}) isn't authorized for Google Sign-In yet. Add it in Firebase Authentication → Settings → Authorized domains.`
+          );
+        } else if (code && code !== 'auth/popup-closed-by-user') {
+          setAuthError(`Google sign-in failed (${code}).`);
+        }
+      });
+
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -200,15 +219,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await syncProfile(result.user).catch(() => {});
       }
       return true;
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to sign in with Google right now.';
-      if (msg.includes('popup-closed-by-user')) {
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code ?? '';
+      const msg = err instanceof Error ? err.message : '';
+
+      if (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        msg.includes('popup-blocked')
+      ) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return true;
+        } catch (redirectErr: unknown) {
+          const rCode = (redirectErr as { code?: string })?.code ?? '';
+          if (rCode === 'auth/unauthorized-domain') {
+            setAuthError(
+              `Add ${window.location.hostname} in Firebase Authentication → Settings → Authorized domains.`
+            );
+          } else {
+            setAuthError(
+              rCode
+                ? `Sign-in redirect failed (${rCode}). Please open this link in Chrome or Safari.`
+                : 'Popup blocked. Please open this link in Chrome or Safari and try again.'
+            );
+          }
+          return false;
+        }
+      }
+
+      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
         setAuthError('Sign-in cancelled.');
-      } else if (msg.includes('popup-blocked')) {
-        setAuthError('Popup was blocked. Please allow popups and try again.');
+      } else if (code === 'auth/cancelled-popup-request') {
+        // Ignore rapid duplicate clicks
+      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        setAuthError(
+          `Add "${window.location.hostname}" to Firebase Authentication → Settings → Authorized domains to enable Google login here.`
+        );
+      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+        setAuthError('No internet connection. Check your network and try again.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError('Google Sign-In is disabled in Firebase Authentication settings.');
+      } else if (code === 'auth/web-storage-unsupported') {
+        setAuthError('Browser storage is blocked. Enable cookies or open in Chrome/Safari.');
       } else {
-        setAuthError('Google sign-in failed. Please try again.');
+        setAuthError(
+          code
+            ? `Google sign-in failed (${code}). Please try again.`
+            : 'Google sign-in failed. Please try again.'
+        );
       }
       return false;
     } finally {

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { AudioLines, Mic, MicOff, ShieldCheck, Volume2, X } from 'lucide-react';
 import { SEAT_META } from '../data/assets';
 import type { MicStatus } from '../game/voiceEngine';
+import type { VoiceRoomSnapshot } from '../game/voiceRoomManager';
 import type { PlayerSeat, SeatColor, VoiceSettings } from '../game/types';
 import { Avatar } from './Avatar';
 
@@ -12,6 +13,7 @@ interface VoiceClaritySheetProps {
   onChangeSettings: (next: VoiceSettings) => void;
   micStatus: MicStatus;
   micLevel: number;
+  voiceSnap?: VoiceRoomSnapshot;
   onToggleLiveMic: () => void;
   seats: PlayerSeat[];
   onToggleSeatMute: (seat: SeatColor) => void;
@@ -24,6 +26,7 @@ export function VoiceClaritySheet({
   onChangeSettings,
   micStatus,
   micLevel,
+  voiceSnap,
   onToggleLiveMic,
   seats,
   onToggleSeatMute,
@@ -84,17 +87,35 @@ export function VoiceClaritySheet({
         {/* Live Mic Test & Level Meter */}
         <div className="p-gutter-md rounded-lg bg-light-surface-container-low border border-light-outline-variant flex flex-col gap-gutter-sm">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-label text-label-sm text-light-on-surface">
-              {micStatus === 'live'
-                ? 'Live microphone connected'
-                : micStatus === 'fallback'
-                ? 'Voice clarity preview active'
-                : 'Test microphone clarity'}
-            </span>
+            <div className="min-w-0">
+              <span className="font-label text-label-sm text-light-on-surface block">
+                {micStatus === 'denied'
+                  ? 'Microphone blocked'
+                  : micStatus === 'live'
+                  ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
+                    ? `Live with ${voiceSnap.connectedPeerUids.length} ${voiceSnap.connectedPeerUids.length === 1 ? 'friend' : 'friends'}`
+                    : voiceSnap && voiceSnap.totalRemotePeers > 0
+                    ? 'Connecting voice to friend...'
+                    : 'Live microphone active'
+                  : micStatus === 'fallback'
+                  ? 'No real mic detected (preview)'
+                  : 'Tap Enable Mic to talk live'}
+              </span>
+              {micStatus === 'denied' && (
+                <span className="font-body text-[11px] text-light-error block">
+                  Allow microphone access in your browser/app settings and tap Enable Mic.
+                </span>
+              )}
+              {voiceSnap?.error && (
+                <span className="font-body text-[11px] text-light-error block">
+                  {voiceSnap.error}
+                </span>
+              )}
+            </div>
             <button
               type="button"
               onClick={onToggleLiveMic}
-              className={`min-h-[36px] inline-flex items-center gap-1.5 px-gutter-md py-1 rounded-full font-label text-label-sm border-[1.5px] cursor-pointer whitespace-nowrap ${
+              className={`min-h-[36px] inline-flex items-center gap-1.5 px-gutter-md py-1 rounded-full font-label text-label-sm border-[1.5px] cursor-pointer whitespace-nowrap shrink-0 ${
                 isMicActive
                   ? 'bg-voice-live text-white border-voice-live'
                   : 'bg-light-surface-container-lowest text-light-primary border-light-primary'
@@ -108,7 +129,7 @@ export function VoiceClaritySheet({
               ) : (
                 <>
                   <Mic className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Enable HD Mic</span>
+                  <span>Enable Mic</span>
                 </>
               )}
             </button>

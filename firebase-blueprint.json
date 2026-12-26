@@ -226,6 +226,41 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "VoiceSignal": {
+      "title": "VoiceSignal",
+      "description": "Ephemeral WebRTC signaling message (SDP offer/answer or ICE candidate) exchanged between seated room members for live voice chat.",
+      "type": "object",
+      "properties": {
+        "fromUid": {
+          "type": "string",
+          "description": "Sender Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "toUid": {
+          "type": "string",
+          "description": "Recipient Firebase Auth UID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["offer", "answer", "ice", "leave"],
+          "description": "WebRTC signaling payload type."
+        },
+        "payload": {
+          "type": "string",
+          "description": "Serialized SDP or ICE candidate JSON string.",
+          "maxLength": 16000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the signaling message."
+        }
+      },
+      "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
     }
   },
   "firestore": {
@@ -236,6 +271,10 @@
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/OnlineRoom" },
       "description": "Real-time multiplayer Ludo rooms with bounded member list (max 5) and zero PII."
+    },
+    "/rooms/{roomId}/voiceSignals/{signalId}": {
+      "schema": { "$ref": "#/entities/VoiceSignal" },
+      "description": "Ephemeral WebRTC audio signaling messages strictly scoped to seated room members."
     }
   }
 }

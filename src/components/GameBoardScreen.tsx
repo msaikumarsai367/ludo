@@ -31,7 +31,8 @@ import {
 } from '../game/ludoEngine';
 import { tokensRecordFromSteps, type OnlineRoomDoc } from '../game/onlineRoomService';
 import { sound } from '../game/sound';
-import type { MicStatus } from '../game/voiceEngine';
+import { voiceEngine, type MicStatus } from '../game/voiceEngine';
+import { voiceRoomManager, type VoiceRoomSnapshot } from '../game/voiceRoomManager';
 import type {
   GameDifficulty,
   LudoGameState,
@@ -54,11 +55,14 @@ interface GameBoardScreenProps {
   voiceSettings: VoiceSettings;
   micStatus: MicStatus;
   micLevel: number;
+  voiceSnap?: VoiceRoomSnapshot;
   onlineDoc?: OnlineRoomDoc | null;
   mySeat?: SeatColor;
   isHost?: boolean;
   onVoiceSettingsChange: (next: VoiceSettings) => void;
   onToggleLiveMic: () => void;
+  onEnsureMicLive?: () => Promise<MicStatus>;
+  onTogglePeerMute?: (seat: SeatColor, muted: boolean) => void;
   onUpdateRoom: (updater: (prev: RoomConfig) => RoomConfig) => void;
   onPushOnlineMove?: (
     state: LudoGameState,
@@ -87,11 +91,14 @@ export function GameBoardScreen({
   voiceSettings,
   micStatus,
   micLevel,
+  voiceSnap,
   onlineDoc = null,
   mySeat = 'blue',
   isHost = true,
   onVoiceSettingsChange,
   onToggleLiveMic,
+  onEnsureMicLive,
+  onTogglePeerMute,
   onUpdateRoom,
   onPushOnlineMove,
   onPlayAgainNewRoom,
@@ -211,10 +218,13 @@ export function GameBoardScreen({
   );
 
   const handleToggleSeatMute = (seatColor: SeatColor) => {
+    const target = room.seats.find((s) => s.seat === seatColor);
+    const nextMuted = target ? !target.isMuted : false;
+    onTogglePeerMute?.(seatColor, nextMuted);
     onUpdateRoom((prev) => ({
       ...prev,
       seats: prev.seats.map((s) =>
-        s.seat === seatColor ? { ...s, isMuted: !s.isMuted } : s
+        s.seat === seatColor ? { ...s, isMuted: nextMuted } : s
       ),
     }));
   };
@@ -672,17 +682,38 @@ export function GameBoardScreen({
     showBubble(mySeat, 'GLHF!', 1800);
   };
 
-  const handleMicToggle = () => {
+  const handleMicToggle = async () => {
+    voiceRoomManager.unlockAudio();
+    if (micStatus !== 'live' && onEnsureMicLive) {
+      const nextStatus = await onEnsureMicLive();
+      if (nextStatus === 'denied') {
+        setToastText('Mic blocked — allow microphone in browser settings.');
+        return;
+      }
+      setVoiceMode('open');
+      setIsMicMuted(false);
+      voiceEngine.setMuted(false);
+      sound.micToggle(true);
+      setToastText(
+        voiceSnap && voiceSnap.connectedPeerUids.length > 0
+          ? `Live mic ON · ${voiceSnap.connectedPeerUids.length} friend connected`
+          : 'Live mic ON — talking to table'
+      );
+      return;
+    }
+
     if (voiceMode === 'open') {
       setVoiceMode('ptt');
       setIsMicMuted(true);
+      voiceEngine.setMuted(true);
       sound.micToggle(false);
-      setToastText('Switched to Hold to Talk');
+      setToastText('Mic muted — Hold to Talk');
     } else {
       setVoiceMode('open');
       setIsMicMuted(false);
+      voiceEngine.setMuted(false);
       sound.micToggle(true);
-      setToastText('HD Open Mic active');
+      setToastText('Live mic ON — talking to table');
     }
   };
 
@@ -1254,47 +1285,68 @@ export function GameBoardScreen({
             {/* Dual Mic Control with live mini clarity level bars */}
             <button
               type="button"
-              onClick={handleMicToggle}
+              onClick={() => {
+                handleMicToggle().catch(() => {});
+              }}
               onPointerDown={() => {
+                voiceRoomManager.unlockAudio();
                 if (voiceMode === 'ptt') {
                   setIsPttHolding(true);
+                  setIsMicMuted(false);
+                  voiceEngine.setMuted(false);
                   setSpeakingSeat(mySeat);
                 }
               }}
               onPointerUp={() => {
                 if (voiceMode === 'ptt') {
                   setIsPttHolding(false);
+                  setIsMicMuted(true);
+                  voiceEngine.setMuted(true);
                   setSpeakingSeat(null);
                 }
               }}
               onPointerLeave={() => {
-                if (voiceMode === 'ptt') setIsPttHolding(false);
+                if (voiceMode === 'ptt') {
+                  setIsPttHolding(false);
+                  setIsMicMuted(true);
+                  voiceEngine.setMuted(true);
+                }
               }}
               className={`min-h-[48px] inline-flex items-center gap-1.5 px-3 py-2 rounded-full border-[1.5px] border-light-surface-container-lowest transition whitespace-nowrap shrink-0 cursor-pointer ${
-                voiceMode === 'open'
+                micStatus === 'denied'
+                  ? 'bg-seat-red text-white'
+                  : micStatus === 'live' && voiceMode === 'open' && !isMicMuted
                   ? 'bg-voice-live text-light-on-primary'
                   : isPttHolding
                   ? 'bg-voice-live text-light-on-primary scale-95'
                   : 'bg-light-secondary text-light-on-secondary'
               }`}
             >
-              <Mic className="w-[18px] h-[18px]" aria-hidden="true" />
+              {isMicMuted || micStatus === 'denied' ? (
+                <MicOff className="w-[18px] h-[18px]" aria-hidden="true" />
+              ) : (
+                <Mic className="w-[18px] h-[18px]" aria-hidden="true" />
+              )}
               <span className="font-label text-label-sm">
-                {voiceMode === 'open'
-                  ? voiceSettings.clarity === 'hd'
-                    ? 'HD Mic'
-                    : 'Open Mic'
+                {micStatus === 'denied'
+                  ? 'Mic Blocked'
+                  : micStatus !== 'live'
+                  ? 'Tap Mic'
+                  : voiceMode === 'open' && !isMicMuted
+                  ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
+                    ? `Live (${voiceSnap.connectedPeerUids.length})`
+                    : 'Mic ON'
                   : isPttHolding
                   ? 'Talking...'
                   : 'Hold Talk'}
               </span>
-              {voiceMode === 'open' && !isMicMuted && (
+              {micStatus === 'live' && voiceMode === 'open' && !isMicMuted && (
                 <span className="flex items-end gap-[2px] h-3.5 w-3" aria-hidden="true">
                   {[0.4, 0.8, 0.55].map((mul, i) => (
                     <span
                       key={i}
                       style={{
-                        height: `${Math.max(30, Math.min(100, Math.round((micLevel || 0.35) * 100 * mul)))}%`,
+                        height: `${Math.max(25, Math.min(100, Math.round((micLevel || 0.25) * 100 * mul)))}%`,
                       }}
                       className="w-[2.5px] rounded-full bg-white transition-[height] duration-100"
                     />
@@ -1329,6 +1381,7 @@ export function GameBoardScreen({
         onChangeSettings={onVoiceSettingsChange}
         micStatus={micStatus}
         micLevel={micLevel}
+        voiceSnap={voiceSnap}
         onToggleLiveMic={onToggleLiveMic}
         seats={activeSeats}
         onToggleSeatMute={handleToggleSeatMute}

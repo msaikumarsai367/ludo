@@ -31,6 +31,7 @@ import {
 } from './game/onlineRoomService';
 import { sound } from './game/sound';
 import { voiceEngine, type MicStatus } from './game/voiceEngine';
+import { voiceRoomManager, type VoiceRoomSnapshot } from './game/voiceRoomManager';
 import { extractRoomCode } from './utils/invite';
 import type {
   GameDifficulty,
@@ -94,6 +95,7 @@ export default function App() {
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [micStatus, setMicStatus] = useState<MicStatus>('idle');
   const [micLevel, setMicLevel] = useState(0);
+  const [voiceSnap, setVoiceSnap] = useState<VoiceRoomSnapshot>(() => voiceRoomManager.getSnapshot());
   const [lobbies, setLobbies] = useState<LobbyTable[]>(INITIAL_LOBBIES);
   const [onlineDocs, setOnlineDocs] = useState<OnlineRoomDoc[]>([]);
   const [lobbyInitialFilter, setLobbyInitialFilter] = useState<
@@ -136,21 +138,40 @@ export default function App() {
     }
   }, []);
 
-  // Subscribe to real-time HD Voice engine meter
+  // Subscribe to real-time HD Voice engine meter, stream, and WebRTC voice room state
   useEffect(() => {
-    const unsub = voiceEngine.subscribe((level, status) => {
+    const unsubLevel = voiceEngine.subscribe((level, status) => {
       setMicLevel(level);
       setMicStatus(status);
     });
+    const unsubStream = voiceEngine.subscribeStream((stream) => {
+      voiceRoomManager.attachLocalStream(stream);
+    });
+    const unsubRoom = voiceRoomManager.subscribe((snap) => {
+      setVoiceSnap(snap);
+    });
     return () => {
-      unsub();
+      unsubLevel();
+      unsubStream();
+      unsubRoom();
+      voiceRoomManager.leaveRoom();
       voiceEngine.stop();
     };
   }, []);
 
-  // Sync audio master volume slider
+  // Join / update real WebRTC peer-to-peer voice room whenever onlineDoc members change
+  useEffect(() => {
+    if (isVerifiedOnlineUser && user?.uid && onlineDoc && (screen === 'room' || screen === 'board')) {
+      voiceRoomManager.joinRoom(onlineDoc.code, user.uid, onlineDoc.memberUids);
+    } else {
+      voiceRoomManager.leaveRoom();
+    }
+  }, [isVerifiedOnlineUser, user?.uid, onlineDoc?.code, onlineDoc?.memberUids, screen]);
+
+  // Sync audio master volume slider for both sound effects and live friend voice
   useEffect(() => {
     sound.setVolume(voiceSettings.outputVolume);
+    voiceRoomManager.setOutputVolume(voiceSettings.outputVolume);
   }, [voiceSettings.outputVolume]);
 
   // Subscribe to public Firestore lobbies only when authenticated & verified
@@ -213,18 +234,36 @@ export default function App() {
 
   const isHost = !onlineDoc || (!!user && onlineDoc.hostUid === user.uid);
 
+  const handleEnsureMicLive = useCallback(async (): Promise<MicStatus> => {
+    voiceRoomManager.unlockAudio();
+    if (voiceEngine.getStatus() === 'live') return 'live';
+    return await voiceEngine.start(voiceSettings);
+  }, [voiceSettings]);
+
   const handleToggleLiveMic = async () => {
     sound.click(true);
-    if (micStatus === 'idle') {
+    voiceRoomManager.unlockAudio();
+    if (micStatus === 'idle' || micStatus === 'denied') {
       await voiceEngine.start(voiceSettings);
     } else {
       voiceEngine.stop();
     }
   };
 
+  const handleTogglePeerMute = useCallback(
+    (seat: SeatColor, muted: boolean) => {
+      const remoteUid = onlineDoc?.seats?.[seat]?.uid;
+      if (remoteUid && remoteUid !== user?.uid) {
+        voiceRoomManager.setPeerMuted(remoteUid, muted);
+      }
+    },
+    [onlineDoc, user?.uid]
+  );
+
   const handleVoiceSettingsChange = (next: VoiceSettings) => {
     setVoiceSettings(next);
-    if (micStatus !== 'idle') {
+    voiceRoomManager.setOutputVolume(next.outputVolume);
+    if (micStatus === 'live') {
       voiceEngine.start(next).catch(() => {});
     }
   };
@@ -391,6 +430,14 @@ export default function App() {
     setScreen('board');
   };
 
+  const handleQuickPlayOffline = (mode: GameMode, count: PlayerCount, label: string) => {
+    sound.click(true);
+    leaveOnlineRoom();
+    setRoom(createLocalRoom(generateRoomCode(), label, mode, count, 'open', preferredDifficulty, true));
+    setBoardPreset('fresh');
+    setScreen('board');
+  };
+
   const handleSelectModeFromHome = (mode: GameMode, count?: PlayerCount) => {
     sound.click();
     if (count === 5) {
@@ -500,7 +547,6 @@ export default function App() {
   const handleStartFromRoom = async () => {
     sound.click(true);
     if (onlineDoc && activeOnlineCode) {
-      if (!isHost) return;
       await startOnlineMatch(onlineDoc).catch((err) =>
         console.warn('Could not start online match:', err)
       );
@@ -564,11 +610,14 @@ export default function App() {
         voiceSettings={voiceSettings}
         micStatus={micStatus}
         micLevel={micLevel}
+        voiceSnap={voiceSnap}
         onlineDoc={onlineDoc}
         mySeat={onlineDoc ? mySeat : 'blue'}
         isHost={isHost}
         onVoiceSettingsChange={handleVoiceSettingsChange}
         onToggleLiveMic={handleToggleLiveMic}
+        onEnsureMicLive={handleEnsureMicLive}
+        onTogglePeerMute={handleTogglePeerMute}
         onUpdateRoom={setRoom}
         onPushOnlineMove={handlePushOnlineMove}
         onPlayAgainNewRoom={handlePlayAgainNewRoom}
@@ -609,11 +658,12 @@ export default function App() {
             sound.click();
             handleDifficultySelect(d);
           }}
-          onCreateRoom={() => handleCreateRoom()}
+          onCreateRoom={(opts) => handleCreateRoom(opts)}
           onJoinByCode={(code) => {
             handleJoinByCode(code).catch(() => {});
           }}
           onPullUpChair={handlePullUpChair}
+          onQuickPlayOffline={handleQuickPlayOffline}
           onSelectMode={handleSelectModeFromHome}
           onOpenLobbies={() => {
             setLobbyInitialFilter('all');
@@ -644,12 +694,14 @@ export default function App() {
           voiceSettings={voiceSettings}
           micStatus={micStatus}
           micLevel={micLevel}
+          voiceSnap={voiceSnap}
           isOnline={!!onlineDoc}
           isHost={isHost}
           mySeat={onlineDoc ? mySeat : 'blue'}
           onlineMembersCount={onlineDoc?.memberUids.length ?? 1}
           onVoiceSettingsChange={handleVoiceSettingsChange}
           onToggleLiveMic={handleToggleLiveMic}
+          onTogglePeerMute={handleTogglePeerMute}
           onUpdateRoom={setRoom}
           onAddBotOnline={(seat) => {
             handleAddBotOnline(seat).catch(() => {});

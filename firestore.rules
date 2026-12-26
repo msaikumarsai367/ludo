@@ -193,6 +193,45 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (isJoinRoomAction() || isHostConfigAction() || isHostDifficultyAction() || isPlayAction());
       allow delete: if isValidRoomCode(roomId) && isRoomHost();
+
+      // Ephemeral WebRTC peer-to-peer voice chat signaling strictly between seated members
+      match /voiceSignals/{signalId} {
+        function isMemberOfRoom() {
+          return isVerifiedUser()
+            && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+        }
+
+        function isValidVoiceSignal(data) {
+          return data.keys().hasAll(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+            && data.keys().hasOnly(['fromUid', 'toUid', 'type', 'payload', 'createdAt'])
+            && data.fromUid is string && isValidId(data.fromUid)
+            && data.toUid is string && isValidId(data.toUid)
+            && data.fromUid != data.toUid
+            && data.type in ['offer', 'answer', 'ice', 'leave']
+            && data.payload is string && data.payload.size() <= 16000
+            && data.createdAt is timestamp;
+        }
+
+        allow get: if isValidRoomCode(roomId)
+          && isValidId(signalId)
+          && isMemberOfRoom()
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+        allow list: if isValidRoomCode(roomId)
+          && isMemberOfRoom()
+          && existing().toUid == request.auth.uid;
+        allow create: if isValidRoomCode(roomId)
+          && isValidId(signalId)
+          && isMemberOfRoom()
+          && isValidVoiceSignal(incoming())
+          && incoming().fromUid == request.auth.uid
+          && incoming().toUid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidRoomCode(roomId)
+          && isValidId(signalId)
+          && isMemberOfRoom()
+          && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
+      }
     }
   }
 }

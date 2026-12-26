@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { DIFFICULTY_META, DIFFICULTY_ORDER, MODE_LABELS, SEAT_META } from '../data/assets';
 import type { MicStatus } from '../game/voiceEngine';
+import type { VoiceRoomSnapshot } from '../game/voiceRoomManager';
 import type {
   GameDifficulty,
   GameMode,
@@ -32,12 +33,14 @@ interface RoomScreenProps {
   voiceSettings: VoiceSettings;
   micStatus: MicStatus;
   micLevel: number;
+  voiceSnap?: VoiceRoomSnapshot;
   isOnline?: boolean;
   isHost?: boolean;
   mySeat?: SeatColor;
   onlineMembersCount?: number;
   onVoiceSettingsChange: (next: VoiceSettings) => void;
   onToggleLiveMic: () => void;
+  onTogglePeerMute?: (seat: SeatColor, muted: boolean) => void;
   onUpdateRoom: (updater: (prev: RoomConfig) => RoomConfig) => void;
   onAddBotOnline?: (seat: SeatColor) => void;
   onUpdateOnlineConfig?: (patch: {
@@ -55,12 +58,14 @@ export function RoomScreen({
   voiceSettings,
   micStatus,
   micLevel,
+  voiceSnap,
   isOnline = false,
   isHost = true,
   mySeat = 'blue',
   onlineMembersCount = 1,
   onVoiceSettingsChange,
   onToggleLiveMic,
+  onTogglePeerMute,
   onUpdateRoom,
   onAddBotOnline,
   onUpdateOnlineConfig,
@@ -90,11 +95,14 @@ export function RoomScreen({
   };
 
   const handleToggleSeatMute = (seatColor: SeatColor) => {
+    const target = room.seats.find((s) => s.seat === seatColor);
+    const nextMuted = target ? !target.isMuted : false;
+    onTogglePeerMute?.(seatColor, nextMuted);
     onUpdateRoom((prev) => ({
       ...prev,
       seats: prev.seats.map((s) =>
         s.seat === seatColor && !s.isEmpty
-          ? { ...s, isMuted: !s.isMuted, isSpeaking: s.isMuted ? true : false }
+          ? { ...s, isMuted: nextMuted, isSpeaking: !nextMuted }
           : s
       ),
     }));
@@ -242,10 +250,26 @@ export function RoomScreen({
             <h2 id="seats-heading" className="font-title text-title-md text-light-on-surface">
               Table Seats ({filledCount}/{room.playerCount})
             </h2>
-            <span className="font-label text-label-sm text-voice-live flex items-center gap-gutter-xs">
+            <button
+              type="button"
+              onClick={onToggleLiveMic}
+              className={`font-label text-label-sm flex items-center gap-gutter-xs px-3 py-1 rounded-full border cursor-pointer ${
+                micStatus === 'live'
+                  ? 'bg-voice-live-tint text-voice-live border-voice-live'
+                  : micStatus === 'denied'
+                  ? 'bg-seat-red-tint text-seat-red border-seat-red'
+                  : 'bg-seat-blue-tint text-light-primary border-seat-blue'
+              }`}
+            >
               <Volume2 className="w-4 h-4" aria-hidden="true" />
-              {voiceSettings.noiseSuppression ? 'Noise filter on' : 'Voice connected'}
-            </span>
+              {micStatus === 'denied'
+                ? 'Mic blocked'
+                : micStatus === 'live'
+                ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
+                  ? `Voice live (${voiceSnap.connectedPeerUids.length})`
+                  : 'Mic ON · Ready'
+                : 'Tap to enable mic'}
+            </button>
           </div>
 
           <div
@@ -484,7 +508,7 @@ export function RoomScreen({
             </div>
           </div>
 
-          {canEditConfig ? (
+          <div className="flex flex-col gap-1.5">
             <button
               type="button"
               onClick={onStartGame}
@@ -492,14 +516,17 @@ export function RoomScreen({
             >
               <Play className="w-5 h-5 fill-current" aria-hidden="true" />
               <span className="font-label text-label-lg">
-                Deal {room.playerCount}P Board &amp; Start
+                {filledCount <= 1
+                  ? 'Start Now (vs Bots)'
+                  : `Start Game (${filledCount} Ready)`}
               </span>
             </button>
-          ) : (
-            <div className="w-full min-h-[48px] inline-flex items-center justify-center gap-gutter-sm px-gutter-xl py-gutter-md rounded-full bg-light-surface-container text-light-on-surface-variant border-[1.5px] border-light-outline-variant">
-              <span className="font-label text-label-lg">Waiting for host to start...</span>
-            </div>
-          )}
+            {filledCount < room.playerCount && (
+              <p className="font-body text-[12px] text-light-on-surface-variant text-center">
+                No need to wait — empty seats fill with bots automatically
+              </p>
+            )}
+          </div>
         </section>
       </aside>
 
@@ -528,6 +555,7 @@ export function RoomScreen({
         onChangeSettings={onVoiceSettingsChange}
         micStatus={micStatus}
         micLevel={micLevel}
+        voiceSnap={voiceSnap}
         onToggleLiveMic={onToggleLiveMic}
         seats={visibleSeats}
         onToggleSeatMute={handleToggleSeatMute}

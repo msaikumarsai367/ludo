@@ -1,6 +1,6 @@
 import type { VoiceSettings } from './types';
 
-export type MicStatus = 'idle' | 'live' | 'fallback';
+export type MicStatus = 'idle' | 'live' | 'denied' | 'fallback';
 
 class VoiceEngine {
   private stream: MediaStream | null = null;
@@ -9,12 +9,21 @@ class VoiceEngine {
   private rafId: number | null = null;
   private simInterval: number | null = null;
   private status: MicStatus = 'idle';
+  private muted = false;
   private listeners = new Set<(level: number, status: MicStatus) => void>();
+  private streamListeners = new Set<(stream: MediaStream | null) => void>();
 
   subscribe(fn: (level: number, status: MicStatus) => void) {
     this.listeners.add(fn);
     return () => {
       this.listeners.delete(fn);
+    };
+  }
+
+  subscribeStream(fn: (stream: MediaStream | null) => void) {
+    this.streamListeners.add(fn);
+    return () => {
+      this.streamListeners.delete(fn);
     };
   }
 
@@ -24,11 +33,54 @@ class VoiceEngine {
     }
   }
 
+  private emitStream() {
+    for (const fn of this.streamListeners) {
+      fn(this.stream);
+    }
+  }
+
   getStatus(): MicStatus {
     return this.status;
   }
 
+  getStream(): MediaStream | null {
+    return this.stream;
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    if (this.stream) {
+      for (const track of this.stream.getAudioTracks()) {
+        track.enabled = !muted;
+      }
+    }
+  }
+
   async start(settings: VoiceSettings): Promise<MicStatus> {
+    // Reuse existing live stream cleanly when only updating mute/volume
+    if (this.stream && this.stream.getAudioTracks().some((t) => t.readyState === 'live')) {
+      for (const track of this.stream.getAudioTracks()) {
+        track.enabled = !this.muted;
+        try {
+          await track.applyConstraints({
+            echoCancellation: settings.echoCancellation,
+            noiseSuppression: settings.noiseSuppression,
+            autoGainControl: settings.autoGain,
+          });
+        } catch {
+          // Ignore unsupported constraint updates
+        }
+      }
+      if (this.audioCtx?.state === 'suspended') {
+        await this.audioCtx.resume().catch(() => {});
+      }
+      return this.status;
+    }
+
     this.stop();
 
     const canCapture =
@@ -49,7 +101,13 @@ class VoiceEngine {
           video: false,
         });
 
+        for (const track of stream.getAudioTracks()) {
+          track.enabled = !this.muted;
+        }
+
         this.stream = stream;
+        this.emitStream();
+
         const AudioCtx =
           window.AudioContext ||
           (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -57,6 +115,9 @@ class VoiceEngine {
           this.audioCtx = new AudioCtx({
             sampleRate: settings.clarity === 'hd' ? 48000 : 16000,
           });
+          if (this.audioCtx.state === 'suspended') {
+            await this.audioCtx.resume().catch(() => {});
+          }
           const src = this.audioCtx.createMediaStreamSource(stream);
           const analyser = this.audioCtx.createAnalyser();
           analyser.fftSize = 256;
@@ -73,7 +134,7 @@ class VoiceEngine {
               sum += data[i];
             }
             const avg = sum / data.length;
-            const normalized = Math.min(1, avg / 90);
+            const normalized = this.muted ? 0 : Math.min(1, avg / 85);
             this.emit(normalized);
             this.rafId = window.requestAnimationFrame(tick);
           };
@@ -81,15 +142,26 @@ class VoiceEngine {
           tick();
           return 'live';
         }
-      } catch {
-        // Permission denied or iframe mic unavailable — gracefully show preview level meter
+
+        this.status = 'live';
+        this.emit(0.15);
+        return 'live';
+      } catch (err) {
+        const name = (err as { name?: string })?.name ?? '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+          this.status = 'denied';
+          this.emit(0);
+          this.emitStream();
+          return 'denied';
+        }
+        console.warn('Microphone capture unavailable:', err);
       }
     }
 
     this.status = 'fallback';
-    this.emit(0.18);
+    this.emit(0.14);
     this.simInterval = window.setInterval(() => {
-      const wave = 0.14 + Math.random() * 0.42;
+      const wave = this.muted ? 0 : 0.1 + Math.random() * 0.35;
       this.emit(wave);
     }, 180);
     return 'fallback';
@@ -107,6 +179,7 @@ class VoiceEngine {
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
+      this.emitStream();
     }
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});
