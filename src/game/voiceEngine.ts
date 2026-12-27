@@ -152,6 +152,58 @@ class VoiceEngine {
     return 'unknown';
   }
 
+  /**
+   * Watch for the user changing Microphone from Blocked -> Allow in phone/browser settings
+   * and notify the app immediately so the mic can auto-start when they return.
+   */
+  watchPermissionChange(onGranted: () => void): () => void {
+    let active = true;
+    let statusObj: PermissionStatus | null = null;
+    const handleChange = () => {
+      if (active && statusObj?.state === 'granted') {
+        this.lastError = '';
+        if (this.status === 'denied') this.status = 'idle';
+        this.emit(this.level);
+        onGranted();
+      }
+    };
+    const handleVisible = () => {
+      if (!active || document.visibilityState !== 'visible') return;
+      this.checkPermissionState()
+        .then((state) => {
+          if (active && state === 'granted' && this.status !== 'live') {
+            this.lastError = '';
+            if (this.status === 'denied') this.status = 'idle';
+            this.emit(this.level);
+            onGranted();
+          }
+        })
+        .catch(() => {});
+    };
+
+    try {
+      if (navigator.permissions?.query) {
+        navigator.permissions
+          .query({ name: 'microphone' as PermissionName })
+          .then((res) => {
+            if (!active) return;
+            statusObj = res;
+            res.addEventListener('change', handleChange);
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // ignore unsupported browsers
+    }
+
+    document.addEventListener('visibilitychange', handleVisible);
+    return () => {
+      active = false;
+      statusObj?.removeEventListener('change', handleChange);
+      document.removeEventListener('visibilitychange', handleVisible);
+    };
+  }
+
   private attachAnalyser(stream: MediaStream) {
     try {
       const AudioCtx =
@@ -197,12 +249,10 @@ class VoiceEngine {
   }
 
   async start(settings: VoiceSettings): Promise<MicStatus> {
-    // Coalesce concurrent start calls (e.g. auto-mic + user tap at the same instant)
     if (this.startPromise) {
       return await this.startPromise;
     }
 
-    // Reuse existing live stream cleanly when only updating settings/mute
     if (this.stream && this.stream.getAudioTracks().some((t) => t.readyState === 'live')) {
       for (const track of this.stream.getAudioTracks()) {
         track.enabled = !this.muted;
@@ -257,7 +307,6 @@ class VoiceEngine {
       for (const track of stream.getAudioTracks()) {
         track.enabled = !this.muted;
         track.onended = () => {
-          // Phone call, Bluetooth switch, or OS killed the mic track
           if (this.stream === stream) {
             this.status = 'idle';
             this.lastError = 'Microphone paused by device — tap Enable Mic to turn it back on.';
@@ -277,11 +326,20 @@ class VoiceEngine {
       return 'live';
     } catch (err) {
       const name = (err as { name?: string })?.name ?? '';
-      this.lastError = describeMicError(err);
       if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
         this.status = 'denied';
+        const permState = await this.checkPermissionState();
+        const inIframe = typeof window !== 'undefined' && window.self !== window.top;
+        if (inIframe && permState !== 'denied') {
+          this.lastError =
+            'This app viewer blocks microphones — copy link and open directly in Chrome or Safari.';
+        } else {
+          this.lastError =
+            'Mic is blocked for this site. Tap the lock/settings icon in Chrome (or Phone Settings → Apps → Chrome → Permissions → Microphone → Allow).';
+        }
       } else {
         this.status = 'fallback';
+        this.lastError = describeMicError(err);
       }
       console.warn('Microphone capture failed:', name, err);
       this.emit(0);

@@ -177,7 +177,8 @@ export default function App() {
   useEffect(() => {
     if (isVerifiedOnlineUser && user?.uid && onlineDoc && (screen === 'room' || screen === 'board')) {
       voiceRoomManager.joinRoom(onlineDoc.code, user.uid, onlineDoc.memberUids);
-      // Automatically turn mic ON once when entering an open-mic online room
+      // Only auto-start mic without a tap if permission is ALREADY 'granted' —
+      // calling getUserMedia inside useEffect on mobile before user grants it causes NotAllowedError!
       const attemptKey = `${onlineDoc.code}-${user.uid}`;
       if (
         onlineDoc.voiceMode === 'open' &&
@@ -185,14 +186,34 @@ export default function App() {
         voiceEngine.getStatus() === 'idle'
       ) {
         autoMicAttemptedRef.current = attemptKey;
-        voiceEngine.setMuted(false);
-        voiceEngine.start(voiceSettings).catch(() => {});
+        voiceEngine
+          .checkPermissionState()
+          .then((perm) => {
+            if (perm === 'granted' && voiceEngine.getStatus() === 'idle') {
+              voiceEngine.setMuted(false);
+              voiceEngine.start(voiceSettings).catch(() => {});
+            } else if (perm !== 'granted') {
+              setJustInstalledApp(false);
+              setShowMicPrompt(true);
+            }
+          })
+          .catch(() => {});
       }
     } else {
       autoMicAttemptedRef.current = null;
       voiceRoomManager.leaveRoom();
     }
   }, [isVerifiedOnlineUser, user?.uid, onlineDoc?.code, onlineDoc?.voiceMode, memberKey, screen]);
+
+  // Auto-start mic the moment the user changes Blocked -> Allow in phone/browser settings
+  useEffect(() => {
+    if (screen !== 'room' && screen !== 'board') return;
+    return voiceEngine.watchPermissionChange(() => {
+      setShowMicPrompt(false);
+      voiceEngine.setMuted(false);
+      voiceEngine.start(voiceSettings).catch(() => {});
+    });
+  }, [screen, voiceSettings]);
 
   // Ask for microphone permission right when the app is installed or first launched as an installed app
   useEffect(() => {
@@ -340,7 +361,11 @@ export default function App() {
     voiceRoomManager.unlockAudio();
     if (micStatus !== 'live') {
       voiceEngine.setMuted(false);
-      await voiceEngine.start(voiceSettings);
+      const next = await voiceEngine.start(voiceSettings);
+      if (next === 'denied') {
+        setJustInstalledApp(false);
+        setShowMicPrompt(true);
+      }
     } else {
       voiceEngine.stop();
     }
