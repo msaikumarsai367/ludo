@@ -64,6 +64,7 @@ interface GameBoardScreenProps {
   voiceSettings: VoiceSettings;
   micStatus: MicStatus;
   micLevel: number;
+  micError?: string;
   voiceSnap?: VoiceRoomSnapshot;
   onlineDoc?: OnlineRoomDoc | null;
   mySeat?: SeatColor;
@@ -113,6 +114,7 @@ export function GameBoardScreen({
   voiceSettings,
   micStatus,
   micLevel,
+  micError = '',
   voiceSnap,
   onlineDoc = null,
   mySeat = 'blue',
@@ -805,8 +807,10 @@ export function GameBoardScreen({
     voiceRoomManager.unlockAudio();
     if (micStatus !== 'live' && onEnsureMicLive) {
       const nextStatus = await onEnsureMicLive();
-      if (nextStatus === 'denied') {
-        setToastText('Mic blocked — allow microphone in browser settings.');
+      if (nextStatus !== 'live') {
+        setToastText(
+          voiceEngine.getLastError() || 'Mic could not start — allow microphone in settings.'
+        );
         return;
       }
       setVoiceMode('open');
@@ -816,7 +820,7 @@ export function GameBoardScreen({
       setToastText(
         voiceSnap && voiceSnap.connectedPeerUids.length > 0
           ? `Live mic ON · ${voiceSnap.connectedPeerUids.length} friend connected`
-          : 'Live mic ON — talking to table'
+          : 'Live mic ON — waiting for friend voice'
       );
       return;
     }
@@ -1284,7 +1288,37 @@ export function GameBoardScreen({
               Tap to Hear Room
             </button>
           )}
+          {isOnline && micStatus !== 'live' && (
+            <button
+              type="button"
+              onClick={() => {
+                handleMicToggle().catch(() => {});
+              }}
+              className="px-3 py-1 rounded-full bg-seat-red text-white border border-white font-label text-[11px] cursor-pointer flex items-center gap-1"
+            >
+              <MicOff className="w-3 h-3" aria-hidden="true" />
+              <span>{micStatus === 'denied' || micStatus === 'fallback' ? 'Retry Mic' : 'Enable Mic'}</span>
+            </button>
+          )}
+          {isOnline &&
+            micStatus === 'live' &&
+            voiceSnap &&
+            voiceSnap.totalRemotePeers > 0 &&
+            voiceSnap.connectedPeerUids.length === 0 && (
+              <button
+                type="button"
+                onClick={() => voiceRoomManager.reconnectAll()}
+                className="px-3 py-1 rounded-full bg-seat-amber text-dark-surface border border-white font-label text-[11px] cursor-pointer"
+              >
+                Reconnect Voice
+              </button>
+            )}
         </div>
+        {isOnline && (micError || voiceSnap?.error) && (
+          <p className="text-center font-label text-[11px] text-white bg-seat-red/90 px-3 py-1 rounded-full mx-auto max-w-full truncate">
+            {micError || voiceSnap?.error}
+          </p>
+        )}
 
         {/* Main Board Area */}
         <main className="flex-1 flex flex-col justify-center gap-2 sm:gap-3">
@@ -1492,7 +1526,7 @@ export function GameBoardScreen({
               }}
               onPointerDown={() => {
                 voiceRoomManager.unlockAudio();
-                if (voiceMode === 'ptt') {
+                if (micStatus === 'live' && voiceMode === 'ptt') {
                   setIsPttHolding(true);
                   setIsMicMuted(false);
                   voiceEngine.setMuted(false);
@@ -1500,7 +1534,7 @@ export function GameBoardScreen({
                 }
               }}
               onPointerUp={() => {
-                if (voiceMode === 'ptt') {
+                if (micStatus === 'live' && voiceMode === 'ptt') {
                   setIsPttHolding(false);
                   setIsMicMuted(true);
                   voiceEngine.setMuted(true);
@@ -1508,14 +1542,14 @@ export function GameBoardScreen({
                 }
               }}
               onPointerLeave={() => {
-                if (voiceMode === 'ptt') {
+                if (micStatus === 'live' && voiceMode === 'ptt') {
                   setIsPttHolding(false);
                   setIsMicMuted(true);
                   voiceEngine.setMuted(true);
                 }
               }}
               className={`min-h-[48px] inline-flex items-center gap-1.5 px-3 py-2 rounded-full border-[1.5px] border-light-surface-container-lowest transition whitespace-nowrap shrink-0 cursor-pointer ${
-                micStatus === 'denied'
+                micStatus === 'denied' || micStatus === 'fallback'
                   ? 'bg-seat-red text-white'
                   : micStatus === 'live' && voiceMode === 'open' && !isMicMuted
                   ? 'bg-voice-live text-light-on-primary'
@@ -1524,16 +1558,16 @@ export function GameBoardScreen({
                   : 'bg-light-secondary text-light-on-secondary'
               }`}
             >
-              {isMicMuted || micStatus === 'denied' ? (
+              {isMicMuted || micStatus !== 'live' ? (
                 <MicOff className="w-[18px] h-[18px]" aria-hidden="true" />
               ) : (
                 <Mic className="w-[18px] h-[18px]" aria-hidden="true" />
               )}
               <span className="font-label text-label-sm">
-                {micStatus === 'denied'
-                  ? 'Mic Blocked'
+                {micStatus === 'denied' || micStatus === 'fallback'
+                  ? 'Retry Mic'
                   : micStatus !== 'live'
-                  ? 'Tap Mic'
+                  ? 'Enable Mic'
                   : voiceMode === 'open' && !isMicMuted
                   ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
                     ? `Live (${voiceSnap.connectedPeerUids.length})`
@@ -1583,6 +1617,7 @@ export function GameBoardScreen({
         onChangeSettings={onVoiceSettingsChange}
         micStatus={micStatus}
         micLevel={micLevel}
+        micError={micError}
         voiceSnap={voiceSnap}
         onToggleLiveMic={onToggleLiveMic}
         seats={activeSeats}

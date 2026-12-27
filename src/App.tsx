@@ -102,6 +102,7 @@ export default function App() {
   const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
   const [micStatus, setMicStatus] = useState<MicStatus>('idle');
   const [micLevel, setMicLevel] = useState(0);
+  const [micError, setMicError] = useState('');
   const [voiceSnap, setVoiceSnap] = useState<VoiceRoomSnapshot>(() => voiceRoomManager.getSnapshot());
   const [friends, setFriends] = useState<FriendEntry[]>([]);
   const [room, setRoom] = useState<RoomConfig>(() =>
@@ -151,9 +152,10 @@ export default function App() {
 
   // Subscribe to real-time HD Voice engine meter, stream, and WebRTC mesh room state
   useEffect(() => {
-    const unsubLevel = voiceEngine.subscribe((level, status) => {
+    const unsubLevel = voiceEngine.subscribe((level, status, err) => {
       setMicLevel(level);
       setMicStatus(status);
+      setMicError(err);
     });
     const unsubStream = voiceEngine.subscribeStream((stream) => {
       voiceRoomManager.attachLocalStream(stream);
@@ -336,7 +338,7 @@ export default function App() {
   const handleToggleLiveMic = async () => {
     sound.click(true);
     voiceRoomManager.unlockAudio();
-    if (micStatus === 'idle' || micStatus === 'denied') {
+    if (micStatus !== 'live') {
       voiceEngine.setMuted(false);
       await voiceEngine.start(voiceSettings);
     } else {
@@ -700,6 +702,7 @@ export default function App() {
           voiceSettings={voiceSettings}
           micStatus={micStatus}
           micLevel={micLevel}
+          micError={micError}
           voiceSnap={voiceSnap}
           onlineDoc={onlineDoc}
           mySeat={onlineDoc ? mySeat : 'blue'}
@@ -792,6 +795,7 @@ export default function App() {
           voiceSettings={voiceSettings}
           micStatus={micStatus}
           micLevel={micLevel}
+          micError={micError}
           voiceSnap={voiceSnap}
           isOnline={!!onlineDoc}
           isHost={isHost}

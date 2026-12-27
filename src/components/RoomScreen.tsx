@@ -36,6 +36,7 @@ interface RoomScreenProps {
   voiceSettings: VoiceSettings;
   micStatus: MicStatus;
   micLevel: number;
+  micError?: string;
   voiceSnap?: VoiceRoomSnapshot;
   isOnline?: boolean;
   isHost?: boolean;
@@ -67,6 +68,7 @@ export function RoomScreen({
   voiceSettings,
   micStatus,
   micLevel,
+  micError = '',
   voiceSnap,
   isOnline = false,
   isHost = true,
@@ -298,14 +300,14 @@ export function RoomScreen({
                 className={`font-label text-label-sm flex items-center gap-gutter-xs px-3 py-1 rounded-full border cursor-pointer ${
                   micStatus === 'live'
                     ? 'bg-voice-live-tint text-voice-live border-voice-live'
-                    : micStatus === 'denied'
+                    : micStatus === 'denied' || micStatus === 'fallback'
                     ? 'bg-seat-red-tint text-seat-red border-seat-red'
                     : 'bg-seat-blue-tint text-light-primary border-seat-blue'
                 }`}
               >
                 <Volume2 className="w-4 h-4" aria-hidden="true" />
-                {micStatus === 'denied'
-                  ? 'Mic blocked'
+                {micStatus === 'denied' || micStatus === 'fallback'
+                  ? 'Retry Mic'
                   : micStatus === 'live'
                   ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
                     ? `Voice live (${voiceSnap.connectedPeerUids.length})`
@@ -316,6 +318,21 @@ export function RoomScreen({
               </button>
             </div>
           </div>
+
+          {(micError || (isOnline && voiceSnap?.error)) && (
+            <div className="px-3 py-2 rounded-lg bg-seat-red-tint/80 border border-seat-red/50 text-seat-red font-body text-[12px] flex items-center justify-between gap-2">
+              <span>{micError || voiceSnap?.error}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleLiveMic();
+                }}
+                className="shrink-0 px-2.5 py-1 rounded-full bg-seat-red text-white font-label text-[11px] cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           <div
             className={`grid grid-cols-2 sm:grid-cols-3 ${
@@ -623,6 +640,7 @@ export function RoomScreen({
         onChangeSettings={onVoiceSettingsChange}
         micStatus={micStatus}
         micLevel={micLevel}
+        micError={micError}
         voiceSnap={voiceSnap}
         onToggleLiveMic={onToggleLiveMic}
         seats={visibleSeats}

@@ -13,6 +13,7 @@ interface VoiceClaritySheetProps {
   onChangeSettings: (next: VoiceSettings) => void;
   micStatus: MicStatus;
   micLevel: number;
+  micError?: string;
   voiceSnap?: VoiceRoomSnapshot;
   onToggleLiveMic: () => void;
   seats: PlayerSeat[];
@@ -26,6 +27,7 @@ export function VoiceClaritySheet({
   onChangeSettings,
   micStatus,
   micLevel,
+  micError = '',
   voiceSnap,
   onToggleLiveMic,
   seats,
@@ -42,7 +44,7 @@ export function VoiceClaritySheet({
 
   if (!open) return null;
 
-  const isMicActive = micStatus === 'live' || micStatus === 'fallback';
+  const isMicActive = micStatus === 'live';
   const barCount = 12;
 
   return (
@@ -92,21 +94,17 @@ export function VoiceClaritySheet({
                 {micStatus === 'denied'
                   ? 'Microphone blocked'
                   : micStatus === 'live'
-                  ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
-                    ? `Live with ${voiceSnap.connectedPeerUids.length} ${voiceSnap.connectedPeerUids.length === 1 ? 'friend' : 'friends'} · ${voiceSnap.relayActive ? 'Relay HD' : 'Direct HD'}`
-                    : voiceSnap && voiceSnap.totalRemotePeers > 0
-                    ? 'Connecting voice to friend...'
-                    : 'Live microphone active'
+                  ? voiceSnap?.statusDetail || 'Live microphone active'
                   : micStatus === 'fallback'
-                  ? 'No real mic detected (preview)'
+                  ? 'Microphone could not start'
                   : 'Tap Enable Mic to talk live'}
               </span>
-              {micStatus === 'denied' && (
+              {micError && (
                 <span className="font-body text-[11px] text-light-error block">
-                  Allow microphone access in your browser/app settings and tap Enable Mic.
+                  {micError}
                 </span>
               )}
-              {voiceSnap?.error && (
+              {voiceSnap?.error && !micError && (
                 <span className="font-body text-[11px] text-light-error block">
                   {voiceSnap.error}
                 </span>
