@@ -93,7 +93,7 @@ export function VoiceClaritySheet({
                   ? 'Microphone blocked'
                   : micStatus === 'live'
                   ? voiceSnap && voiceSnap.connectedPeerUids.length > 0
-                    ? `Live with ${voiceSnap.connectedPeerUids.length} ${voiceSnap.connectedPeerUids.length === 1 ? 'friend' : 'friends'}`
+                    ? `Live with ${voiceSnap.connectedPeerUids.length} ${voiceSnap.connectedPeerUids.length === 1 ? 'friend' : 'friends'} · ${voiceSnap.relayActive ? 'Relay HD' : 'Direct HD'}`
                     : voiceSnap && voiceSnap.totalRemotePeers > 0
                     ? 'Connecting voice to friend...'
                     : 'Live microphone active'

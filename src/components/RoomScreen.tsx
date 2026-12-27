@@ -3,6 +3,7 @@ import {
   AudioLines,
   Check,
   Copy,
+  MessageSquare,
   MicOff,
   Play,
   Plus,
@@ -11,6 +12,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { DIFFICULTY_META, DIFFICULTY_ORDER, MODE_LABELS, SEAT_META } from '../data/assets';
+import type { RoomChatMessage } from '../game/roomChatService';
 import type { MicStatus } from '../game/voiceEngine';
 import type { VoiceRoomSnapshot } from '../game/voiceRoomManager';
 import type {
@@ -25,6 +27,7 @@ import type {
 } from '../game/types';
 import { buildWhatsAppHref, copyTextSafe } from '../utils/invite';
 import { Avatar } from './Avatar';
+import { GameChatSheet } from './GameChatSheet';
 import { InviteShareSheet, WhatsAppIcon } from './InviteShareSheet';
 import { VoiceClaritySheet } from './VoiceClaritySheet';
 
@@ -37,7 +40,13 @@ interface RoomScreenProps {
   isOnline?: boolean;
   isHost?: boolean;
   mySeat?: SeatColor;
+  myUid?: string;
+  onlineSeatUids?: Partial<Record<SeatColor, string>>;
   onlineMembersCount?: number;
+  chatMessages?: RoomChatMessage[];
+  unreadChatCount?: number;
+  onChatOpenChange?: (open: boolean) => void;
+  onSendChatMessage?: (text: string) => Promise<void> | void;
   onVoiceSettingsChange: (next: VoiceSettings) => void;
   onToggleLiveMic: () => void;
   onTogglePeerMute?: (seat: SeatColor, muted: boolean) => void;
@@ -62,18 +71,29 @@ export function RoomScreen({
   isOnline = false,
   isHost = true,
   mySeat = 'blue',
+  myUid,
+  onlineSeatUids,
   onlineMembersCount = 1,
+  chatMessages = [],
+  unreadChatCount = 0,
+  onChatOpenChange,
+  onSendChatMessage,
   onVoiceSettingsChange,
   onToggleLiveMic,
   onTogglePeerMute,
   onUpdateRoom,
-  onAddBotOnline,
   onUpdateOnlineConfig,
   onStartGame,
 }: RoomScreenProps) {
   const [copied, setCopied] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showVoiceSheet, setShowVoiceSheet] = useState(false);
+  const [showChatSheet, setShowChatSheet] = useState(false);
+
+  const toggleChat = (next: boolean) => {
+    setShowChatSheet(next);
+    onChatOpenChange?.(next);
+  };
 
   const visibleSeats = room.seats.slice(0, room.playerCount);
   const filledCount = visibleSeats.filter((s) => !s.isEmpty).length;
@@ -225,6 +245,19 @@ export function RoomScreen({
               </a>
               <button
                 type="button"
+                onClick={() => toggleChat(true)}
+                className="relative shrink-0 min-h-[36px] inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-seat-blue-tint text-light-primary border-[1.5px] border-seat-blue hover:brightness-95 transition cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="font-label text-label-sm">Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-seat-red text-white font-mono text-[10px] font-bold flex items-center justify-center leading-none">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={() => setShowVoiceSheet(true)}
                 className="shrink-0 min-h-[36px] inline-flex items-center gap-gutter-xs px-gutter-md py-1.5 rounded-full bg-voice-live-tint text-voice-live border-[1.5px] border-voice-live hover:brightness-95 transition cursor-pointer"
               >
@@ -318,13 +351,26 @@ export function RoomScreen({
                 );
               }
 
+              const remoteUid = onlineSeatUids?.[seat.seat];
+              const isPeerLive =
+                isOnline &&
+                (seat.seat === mySeat
+                  ? micStatus === 'live'
+                  : !!remoteUid && !!voiceSnap?.connectedPeerUids.includes(remoteUid));
+              const isPeerSpeaking =
+                isOnline &&
+                (seat.seat === mySeat
+                  ? micStatus === 'live' && micLevel > 0.1
+                  : !!remoteUid && !!voiceSnap?.speakingPeerUids.includes(remoteUid) && !seat.isMuted);
               const roleLabel =
                 isOnline && seat.seat === mySeat
-                  ? `You · ${meta.label}`
+                  ? `You · ${micStatus === 'live' ? 'Mic ON' : 'Mic Off'}`
+                  : isPeerSpeaking
+                  ? `${seat.isHost ? 'Host · ' : ''}Speaking`
+                  : isPeerLive
+                  ? `${seat.isHost ? 'Host · ' : ''}Voice Live`
                   : seat.isHost
                   ? `Host · ${meta.label}`
-                  : seat.isBot && isOnline
-                  ? `Bot · ${meta.label}`
                   : seat.isMuted
                   ? `Muted · ${meta.label}`
                   : `Ready · ${meta.label}`;
@@ -336,7 +382,9 @@ export function RoomScreen({
                   onClick={() => handleToggleSeatMute(seat.seat)}
                   title={seat.isMuted ? 'Unmute seat' : 'Mute seat'}
                   className={`h-full min-h-[146px] p-gutter-md rounded-lg bg-light-surface-container-lowest shadow-[0_2px_0_0_rgba(24,28,31,0.08)] flex flex-col items-center justify-center text-center gap-gutter-sm transition-transform active:scale-[0.98] cursor-pointer ${
-                    seat.isMuted
+                    isPeerSpeaking
+                      ? 'border-2 border-voice-live ring-2 ring-voice-live/30'
+                      : seat.isMuted
                       ? 'border-[1.5px] border-light-outline-variant'
                       : `border-2 ${meta.borderClass}`
                   }`}
@@ -350,14 +398,14 @@ export function RoomScreen({
                       ringWidth="border-2"
                     />
                     <span
-                      aria-label={seat.isMuted ? 'Muted' : 'Speaking'}
+                      aria-label={seat.isMuted ? 'Muted' : isPeerSpeaking ? 'Speaking' : 'Voice ready'}
                       className={`absolute -bottom-1 -right-1 w-6 h-6 rounded-full flex items-center justify-center border-2 border-light-surface-container-lowest ${
-                        seat.isMuted
+                        seat.isMuted || (isOnline && !isPeerLive && !isPeerSpeaking)
                           ? 'bg-light-surface-container-high text-light-on-surface-variant'
                           : 'bg-voice-live text-light-on-primary'
                       }`}
                     >
-                      {seat.isMuted ? (
+                      {seat.isMuted || (isOnline && !isPeerLive && !isPeerSpeaking) ? (
                         <MicOff className="w-3.5 h-3.5" aria-hidden="true" />
                       ) : (
                         <AudioLines className="w-3.5 h-3.5" aria-hidden="true" />
@@ -368,7 +416,9 @@ export function RoomScreen({
                     <span className="font-label text-label-lg text-light-on-surface truncate max-w-full">
                       {seat.handle}
                     </span>
-                    <span className={`font-label text-label-sm ${meta.textClass}`}>{roleLabel}</span>
+                    <span className={`font-label text-label-sm ${isPeerLive || isPeerSpeaking ? 'text-voice-live' : meta.textClass}`}>
+                      {roleLabel}
+                    </span>
                   </div>
                 </button>
               );
@@ -577,6 +627,17 @@ export function RoomScreen({
         onToggleLiveMic={onToggleLiveMic}
         seats={visibleSeats}
         onToggleSeatMute={handleToggleSeatMute}
+      />
+
+      {/* Real-time Room Chat Sheet */}
+      <GameChatSheet
+        open={showChatSheet}
+        onClose={() => toggleChat(false)}
+        roomCode={room.code}
+        myUid={myUid}
+        mySeat={mySeat}
+        messages={chatMessages}
+        onSendMessage={(text) => onSendChatMessage?.(text)}
       />
     </div>
   );

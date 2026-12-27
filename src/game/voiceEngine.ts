@@ -2,6 +2,49 @@ import type { VoiceSettings } from './types';
 
 export type MicStatus = 'idle' | 'live' | 'denied' | 'fallback';
 
+async function acquireMobileSafeMicStream(settings: VoiceSettings): Promise<MediaStream> {
+  const idealRate = settings.clarity === 'hd' ? 48000 : 16000;
+  const attempts: MediaStreamConstraints[] = [
+    {
+      audio: {
+        echoCancellation: settings.echoCancellation,
+        noiseSuppression: settings.noiseSuppression,
+        autoGainControl: settings.autoGain,
+        channelCount: { ideal: 1 },
+        sampleRate: { ideal: idealRate },
+      },
+      video: false,
+    },
+    {
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      },
+      video: false,
+    },
+    {
+      audio: true,
+      video: false,
+    },
+  ];
+
+  let lastErr: unknown;
+  for (const constraints of attempts) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(constraints);
+    } catch (err) {
+      lastErr = err;
+      const name = (err as { name?: string })?.name ?? '';
+      // Do not retry if the user explicitly blocked mic permission
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError') {
+        throw err;
+      }
+    }
+  }
+  throw lastErr ?? new Error('Microphone unavailable');
+}
+
 class VoiceEngine {
   private stream: MediaStream | null = null;
   private audioCtx: AudioContext | null = null;
@@ -58,10 +101,23 @@ class VoiceEngine {
         track.enabled = !muted;
       }
     }
+    if (muted) this.emit(0);
+  }
+
+  async checkPermissionState(): Promise<'granted' | 'denied' | 'prompt' | 'unknown'> {
+    try {
+      if (navigator.permissions?.query) {
+        const res = await navigator.permissions.query({ name: 'microphone' as PermissionName });
+        return res.state;
+      }
+    } catch {
+      // Safari / older WebViews may not support microphone permission query
+    }
+    return 'unknown';
   }
 
   async start(settings: VoiceSettings): Promise<MicStatus> {
-    // Reuse existing live stream cleanly when only updating mute/volume
+    // Reuse existing live stream cleanly when only updating settings/mute
     if (this.stream && this.stream.getAudioTracks().some((t) => t.readyState === 'live')) {
       for (const track of this.stream.getAudioTracks()) {
         track.enabled = !this.muted;
@@ -72,13 +128,15 @@ class VoiceEngine {
             autoGainControl: settings.autoGain,
           });
         } catch {
-          // Ignore unsupported constraint updates
+          // Ignore unsupported constraint updates on mobile hardware
         }
       }
       if (this.audioCtx?.state === 'suspended') {
         await this.audioCtx.resume().catch(() => {});
       }
-      return this.status;
+      this.status = 'live';
+      this.emitStream();
+      return 'live';
     }
 
     this.stop();
@@ -90,60 +148,53 @@ class VoiceEngine {
 
     if (canCapture) {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: settings.echoCancellation,
-            noiseSuppression: settings.noiseSuppression,
-            autoGainControl: settings.autoGain,
-            channelCount: 1,
-            sampleRate: settings.clarity === 'hd' ? 48000 : 16000,
-          },
-          video: false,
-        });
+        const stream = await acquireMobileSafeMicStream(settings);
 
         for (const track of stream.getAudioTracks()) {
           track.enabled = !this.muted;
         }
 
         this.stream = stream;
+        this.status = 'live';
         this.emitStream();
 
-        const AudioCtx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (AudioCtx) {
-          this.audioCtx = new AudioCtx({
-            sampleRate: settings.clarity === 'hd' ? 48000 : 16000,
-          });
-          if (this.audioCtx.state === 'suspended') {
-            await this.audioCtx.resume().catch(() => {});
-          }
-          const src = this.audioCtx.createMediaStreamSource(stream);
-          const analyser = this.audioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          analyser.smoothingTimeConstant = 0.72;
-          src.connect(analyser);
-          this.analyser = analyser;
-
-          const data = new Uint8Array(analyser.frequencyBinCount);
-          const tick = () => {
-            if (!this.analyser) return;
-            this.analyser.getByteFrequencyData(data);
-            let sum = 0;
-            for (let i = 0; i < data.length; i++) {
-              sum += data[i];
+        // Use default hardware sample rate so mobile Safari / Android Chrome never mute or throw
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            this.audioCtx = new AudioCtx();
+            if (this.audioCtx.state === 'suspended') {
+              this.audioCtx.resume().catch(() => {});
             }
-            const avg = sum / data.length;
-            const normalized = this.muted ? 0 : Math.min(1, avg / 85);
-            this.emit(normalized);
-            this.rafId = window.requestAnimationFrame(tick);
-          };
-          this.status = 'live';
-          tick();
-          return 'live';
+            const src = this.audioCtx.createMediaStreamSource(stream);
+            const analyser = this.audioCtx.createAnalyser();
+            analyser.fftSize = 256;
+            analyser.smoothingTimeConstant = 0.72;
+            src.connect(analyser);
+            this.analyser = analyser;
+
+            const data = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+            const tick = () => {
+              if (!this.analyser) return;
+              this.analyser.getByteFrequencyData(data);
+              let sum = 0;
+              for (let i = 0; i < data.length; i++) {
+                sum += data[i];
+              }
+              const avg = sum / data.length;
+              const normalized = this.muted ? 0 : Math.min(1, avg / 70);
+              this.emit(normalized);
+              this.rafId = window.requestAnimationFrame(tick);
+            };
+            tick();
+            return 'live';
+          }
+        } catch {
+          // Real WebRTC mic stream still works even without local level meter
         }
 
-        this.status = 'live';
         this.emit(0.15);
         return 'live';
       } catch (err) {
@@ -159,11 +210,11 @@ class VoiceEngine {
     }
 
     this.status = 'fallback';
-    this.emit(0.14);
+    this.emit(0.08);
     this.simInterval = window.setInterval(() => {
-      const wave = this.muted ? 0 : 0.1 + Math.random() * 0.35;
+      const wave = this.muted ? 0 : 0.08 + Math.random() * 0.25;
       this.emit(wave);
-    }, 180);
+    }, 220);
     return 'fallback';
   }
 

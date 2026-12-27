@@ -303,6 +303,39 @@ service cloud.firestore {
           && isMemberOfRoom()
           && (existing().toUid == request.auth.uid || existing().fromUid == request.auth.uid);
       }
+
+      // Real-time in-game chat messages strictly scoped to seated room members
+      match /messages/{messageId} {
+        function isMemberOfRoomForChat() {
+          return isVerifiedUser()
+            && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.memberUids;
+        }
+
+        function isValidRoomMessage(data) {
+          return data.keys().hasAll(['senderUid', 'senderName', 'senderHandle', 'senderSeat', 'text', 'createdAt'])
+            && data.keys().hasOnly(['senderUid', 'senderName', 'senderHandle', 'senderSeat', 'text', 'createdAt'])
+            && data.senderUid is string && isValidId(data.senderUid)
+            && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40
+            && data.senderHandle is string && data.senderHandle.size() >= 1 && data.senderHandle.size() <= 24
+            && data.senderSeat in ['blue', 'red', 'green', 'amber', 'purple']
+            && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
+            && data.createdAt is timestamp;
+        }
+
+        allow get: if isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isMemberOfRoomForChat();
+        allow list: if isValidRoomCode(roomId)
+          && isMemberOfRoomForChat();
+        allow create: if isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isMemberOfRoomForChat()
+          && isValidRoomMessage(incoming())
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if false;
+      }
     }
   }
 }

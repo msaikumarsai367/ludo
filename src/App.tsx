@@ -4,6 +4,7 @@ import { useAuth } from './components/AuthContext';
 import { FriendsScreen } from './components/FriendsScreen';
 import { GameBoardScreen } from './components/GameBoardScreen';
 import { HomeScreen } from './components/HomeScreen';
+import { MicPermissionPrompt } from './components/MicPermissionPrompt';
 import { RoomScreen } from './components/RoomScreen';
 import {
   DEFAULT_SEATS,
@@ -31,6 +32,11 @@ import {
   updateOnlineRoomConfig,
   type OnlineRoomDoc,
 } from './game/onlineRoomService';
+import {
+  sendRoomMessage,
+  subscribeRoomMessages,
+  type RoomChatMessage,
+} from './game/roomChatService';
 import { sound } from './game/sound';
 import { voiceEngine, type MicStatus } from './game/voiceEngine';
 import { voiceRoomManager, type VoiceRoomSnapshot } from './game/voiceRoomManager';
@@ -107,9 +113,16 @@ export default function App() {
   const [mySeat, setMySeat] = useState<SeatColor>('blue');
   const [joinError, setJoinError] = useState('');
   const [invitedCode, setInvitedCode] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<RoomChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [showMicPrompt, setShowMicPrompt] = useState(false);
+  const [justInstalledApp, setJustInstalledApp] = useState(false);
 
   const pendingInviteRef = useRef<string | null>(null);
   const autoMicAttemptedRef = useRef<string | null>(null);
+  const chatOpenRef = useRef(false);
+  const seenMsgIdsRef = useRef<Set<string>>(new Set());
+  const chatInitializedRef = useRef(false);
 
   const clearUrlInvite = useCallback(() => {
     setInvitedCode(null);
@@ -178,6 +191,79 @@ export default function App() {
       voiceRoomManager.leaveRoom();
     }
   }, [isVerifiedOnlineUser, user?.uid, onlineDoc?.code, onlineDoc?.voiceMode, memberKey, screen]);
+
+  // Ask for microphone permission right when the app is installed or first launched as an installed app
+  useEffect(() => {
+    const MIC_PROMPT_DISMISSED_KEY = 'ludovox_mic_prompt_dismissed';
+    const checkStandaloneMic = async () => {
+      const isStandalone =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+      if (!isStandalone) return;
+      try {
+        if (window.localStorage.getItem(MIC_PROMPT_DISMISSED_KEY) === '1') return;
+      } catch {
+        // ignore storage errors
+      }
+      const perm = await voiceEngine.checkPermissionState();
+      if (perm !== 'granted') {
+        setJustInstalledApp(false);
+        setShowMicPrompt(true);
+      }
+    };
+
+    checkStandaloneMic().catch(() => {});
+
+    const onAppInstalled = () => {
+      try {
+        window.localStorage.removeItem(MIC_PROMPT_DISMISSED_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      setJustInstalledApp(true);
+      setShowMicPrompt(true);
+    };
+
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, []);
+
+  // Subscribe to real-time in-game room messages visible to ALL seated members
+  useEffect(() => {
+    if (!isVerifiedOnlineUser || !user?.uid || !onlineDoc?.code || (screen !== 'room' && screen !== 'board')) {
+      setChatMessages([]);
+      setUnreadChatCount(0);
+      seenMsgIdsRef.current.clear();
+      chatInitializedRef.current = false;
+      return;
+    }
+
+    const unsub = subscribeRoomMessages(onlineDoc.code, (list) => {
+      if (!chatInitializedRef.current) {
+        chatInitializedRef.current = true;
+        list.forEach((m) => seenMsgIdsRef.current.add(m.id));
+        setChatMessages(list);
+        return;
+      }
+      let newFromOthers = 0;
+      for (const m of list) {
+        if (!seenMsgIdsRef.current.has(m.id)) {
+          seenMsgIdsRef.current.add(m.id);
+          if (m.senderUid !== user.uid && !chatOpenRef.current) {
+            newFromOthers += 1;
+          }
+        }
+      }
+      setChatMessages(list);
+      if (newFromOthers > 0) {
+        setUnreadChatCount((prev) => prev + newFromOthers);
+      }
+    });
+
+    return () => unsub();
+  }, [isVerifiedOnlineUser, user?.uid, onlineDoc?.code, screen]);
 
   // Sync audio master volume slider for both sound effects and live voice chat
   useEffect(() => {
@@ -278,10 +364,72 @@ export default function App() {
     }
   };
 
+  const handleChatOpenChange = useCallback((open: boolean) => {
+    chatOpenRef.current = open;
+    if (open) setUnreadChatCount(0);
+  }, []);
+
+  const handleSendChatMessage = useCallback(
+    async (text: string) => {
+      const clean = text.trim().slice(0, 200);
+      if (!clean) return;
+      if (isVerifiedOnlineUser && user?.uid && onlineDoc?.code) {
+        await sendRoomMessage({
+          roomCode: onlineDoc.code,
+          senderUid: user.uid,
+          senderName: profile?.displayName || user.displayName || 'Player',
+          senderHandle: profile?.handle || '@player',
+          senderSeat: mySeat,
+          text: clean,
+        });
+        return;
+      }
+      // Offline/local fallback message
+      setChatMessages((prev) => [
+        ...prev.slice(-39),
+        {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          senderUid: 'local',
+          senderName: 'You',
+          senderHandle: 'You',
+          senderSeat: mySeat,
+          text: clean,
+          createdAtMs: Date.now(),
+        },
+      ]);
+    },
+    [isVerifiedOnlineUser, user, onlineDoc?.code, profile, mySeat]
+  );
+
+  const handleAllowMicFromPrompt = useCallback(async (): Promise<MicStatus> => {
+    voiceRoomManager.unlockAudio();
+    voiceEngine.setMuted(false);
+    const status = await voiceEngine.start(voiceSettings);
+    if (status === 'live') {
+      try {
+        window.localStorage.setItem('ludovox_mic_prompt_dismissed', '1');
+      } catch {
+        // ignore
+      }
+    }
+    return status;
+  }, [voiceSettings]);
+
+  const handleDismissMicPrompt = useCallback(() => {
+    setShowMicPrompt(false);
+    try {
+      window.localStorage.setItem('ludovox_mic_prompt_dismissed', '1');
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const leaveOnlineRoom = useCallback(() => {
     setActiveOnlineCode(null);
     setOnlineDoc(null);
     setMySeat('blue');
+    setChatMessages([]);
+    setUnreadChatCount(0);
   }, []);
 
   const navigate = (next: Screen) => {
@@ -544,32 +692,46 @@ export default function App() {
 
   if (screen === 'board') {
     return (
-      <GameBoardScreen
-        key={`${onlineDoc ? `online-${onlineDoc.code}` : `local-${room.code}`}-${room.mode}-${room.playerCount}-${boardPreset}`}
-        room={room}
-        initialPreset={boardPreset}
-        voiceSettings={voiceSettings}
-        micStatus={micStatus}
-        micLevel={micLevel}
-        voiceSnap={voiceSnap}
-        onlineDoc={onlineDoc}
-        mySeat={onlineDoc ? mySeat : 'blue'}
-        isHost={isHost}
-        onVoiceSettingsChange={handleVoiceSettingsChange}
-        onToggleLiveMic={handleToggleLiveMic}
-        onEnsureMicLive={handleEnsureMicLive}
-        onTogglePeerMute={handleTogglePeerMute}
-        onUpdateRoom={setRoom}
-        onPushOnlineMove={handlePushOnlineMove}
-        onPassOfflineTurn={handlePassOfflineTurn}
-        onPlayAgainNewRoom={handlePlayAgainNewRoom}
-        onRecordOutcome={handleRecordOutcome}
-        onChangeDifficulty={(next) => {
-          handleChangeDifficultyLive(next).catch(() => {});
-        }}
-        onLeave={() => navigate('home')}
-        onBackToRoom={() => navigate(onlineDoc ? 'home' : 'room')}
-      />
+      <>
+        <GameBoardScreen
+          key={`${onlineDoc ? `online-${onlineDoc.code}` : `local-${room.code}`}-${room.mode}-${room.playerCount}-${boardPreset}`}
+          room={room}
+          initialPreset={boardPreset}
+          voiceSettings={voiceSettings}
+          micStatus={micStatus}
+          micLevel={micLevel}
+          voiceSnap={voiceSnap}
+          onlineDoc={onlineDoc}
+          mySeat={onlineDoc ? mySeat : 'blue'}
+          myUid={onlineDoc ? user?.uid : 'local'}
+          isHost={isHost}
+          chatMessages={chatMessages}
+          unreadChatCount={unreadChatCount}
+          onChatOpenChange={handleChatOpenChange}
+          onSendChatMessage={handleSendChatMessage}
+          onVoiceSettingsChange={handleVoiceSettingsChange}
+          onToggleLiveMic={handleToggleLiveMic}
+          onEnsureMicLive={handleEnsureMicLive}
+          onTogglePeerMute={handleTogglePeerMute}
+          onUpdateRoom={setRoom}
+          onPushOnlineMove={handlePushOnlineMove}
+          onPassOfflineTurn={handlePassOfflineTurn}
+          onPlayAgainNewRoom={handlePlayAgainNewRoom}
+          onRecordOutcome={handleRecordOutcome}
+          onChangeDifficulty={(next) => {
+            handleChangeDifficultyLive(next).catch(() => {});
+          }}
+          onLeave={() => navigate('home')}
+          onBackToRoom={() => navigate(onlineDoc ? 'home' : 'room')}
+        />
+        <MicPermissionPrompt
+          open={showMicPrompt}
+          micStatus={micStatus}
+          justInstalled={justInstalledApp}
+          onAllow={handleAllowMicFromPrompt}
+          onClose={handleDismissMicPrompt}
+        />
+      </>
     );
   }
 
@@ -634,7 +796,19 @@ export default function App() {
           isOnline={!!onlineDoc}
           isHost={isHost}
           mySeat={onlineDoc ? mySeat : 'blue'}
+          myUid={onlineDoc ? user?.uid : 'local'}
+          onlineSeatUids={
+            onlineDoc
+              ? (Object.fromEntries(
+                  Object.entries(onlineDoc.seats).map(([seat, s]) => [seat, s.uid])
+                ) as Partial<Record<SeatColor, string>>)
+              : undefined
+          }
           onlineMembersCount={onlineDoc?.memberUids.length ?? 1}
+          chatMessages={chatMessages}
+          unreadChatCount={unreadChatCount}
+          onChatOpenChange={handleChatOpenChange}
+          onSendChatMessage={handleSendChatMessage}
           onVoiceSettingsChange={handleVoiceSettingsChange}
           onToggleLiveMic={handleToggleLiveMic}
           onTogglePeerMute={handleTogglePeerMute}
@@ -647,6 +821,14 @@ export default function App() {
           }}
         />
       )}
+
+      <MicPermissionPrompt
+        open={showMicPrompt}
+        micStatus={micStatus}
+        justInstalled={justInstalledApp}
+        onAllow={handleAllowMicFromPrompt}
+        onClose={handleDismissMicPrompt}
+      />
     </AppShell>
   );
 }

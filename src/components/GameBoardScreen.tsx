@@ -7,6 +7,7 @@ import {
   AudioLines,
   Check,
   Heart,
+  MessageSquare,
   Mic,
   MicOff,
   RotateCcw,
@@ -36,6 +37,7 @@ import {
   tokensRecordFromSteps,
   type OnlineRoomDoc,
 } from '../game/onlineRoomService';
+import type { RoomChatMessage } from '../game/roomChatService';
 import { sound } from '../game/sound';
 import { voiceEngine, type MicStatus } from '../game/voiceEngine';
 import { voiceRoomManager, type VoiceRoomSnapshot } from '../game/voiceRoomManager';
@@ -50,6 +52,7 @@ import type {
 } from '../game/types';
 import { Avatar } from './Avatar';
 import { DiceFace } from './DiceFace';
+import { GameChatSheet } from './GameChatSheet';
 import { InviteShareSheet } from './InviteShareSheet';
 import { PentagonBoard5P } from './PentagonBoard5P';
 import { TokenSvg } from './TokenSvg';
@@ -64,7 +67,12 @@ interface GameBoardScreenProps {
   voiceSnap?: VoiceRoomSnapshot;
   onlineDoc?: OnlineRoomDoc | null;
   mySeat?: SeatColor;
+  myUid?: string;
   isHost?: boolean;
+  chatMessages?: RoomChatMessage[];
+  unreadChatCount?: number;
+  onChatOpenChange?: (open: boolean) => void;
+  onSendChatMessage?: (text: string) => Promise<void> | void;
   onVoiceSettingsChange: (next: VoiceSettings) => void;
   onToggleLiveMic: () => void;
   onEnsureMicLive?: () => Promise<MicStatus>;
@@ -108,7 +116,12 @@ export function GameBoardScreen({
   voiceSnap,
   onlineDoc = null,
   mySeat = 'blue',
+  myUid,
   isHost = true,
+  chatMessages = [],
+  unreadChatCount = 0,
+  onChatOpenChange,
+  onSendChatMessage,
   onVoiceSettingsChange,
   onToggleLiveMic,
   onEnsureMicLive,
@@ -161,7 +174,16 @@ export function GameBoardScreen({
   const [isPttHolding, setIsPttHolding] = useState(false);
   const [showVoiceSheet, setShowVoiceSheet] = useState(false);
   const [showInviteSheet, setShowInviteSheet] = useState(false);
+  const [showChatSheet, setShowChatSheet] = useState(false);
   const [turnTimer, setTurnTimer] = useState(room.turnSeconds);
+
+  const toggleChat = useCallback(
+    (next: boolean) => {
+      setShowChatSheet(next);
+      onChatOpenChange?.(next);
+    },
+    [onChatOpenChange]
+  );
   const [toastText, setToastText] = useState(
     isOnline
       ? `Online ${room.playerCount}P match live!`
@@ -186,6 +208,9 @@ export function GameBoardScreen({
   const isAnimatingRemoteRef = useRef(false);
   const outcomeRecordedRef = useRef(false);
   const timeoutSentKeyRef = useRef('');
+  const lastSeenChatIdRef = useRef<string | null>(
+    chatMessages.length > 0 ? chatMessages[chatMessages.length - 1].id : null
+  );
 
   const schedule = useCallback((fn: () => void, ms: number) => {
     const id = window.setTimeout(() => {
@@ -234,6 +259,23 @@ export function GameBoardScreen({
     },
     [schedule]
   );
+
+  // Surface new room chat messages as live speech bubbles & toast on every member's board
+  useEffect(() => {
+    if (chatMessages.length === 0) return;
+    const latest = chatMessages[chatMessages.length - 1];
+    if (lastSeenChatIdRef.current === null) {
+      lastSeenChatIdRef.current = latest.id;
+      return;
+    }
+    if (latest.id !== lastSeenChatIdRef.current) {
+      lastSeenChatIdRef.current = latest.id;
+      const isMine = myUid ? latest.senderUid === myUid : latest.senderSeat === mySeat;
+      showBubble(latest.senderSeat, latest.text, 4000);
+      setToastText(isMine ? `You: ${latest.text}` : `${latest.senderHandle}: ${latest.text}`);
+      if (!isMine) sound.click();
+    }
+  }, [chatMessages, mySeat, myUid, showBubble]);
 
   const handleToggleSeatMute = (seatColor: SeatColor) => {
     const target = room.seats.find((s) => s.seat === seatColor);
@@ -737,7 +779,10 @@ export function GameBoardScreen({
   const handleReaction = (reaction: string) => {
     sound.click(true);
     setToastText(`You: "${reaction}"`);
-    showBubble(mySeat, reaction, 2000);
+    showBubble(mySeat, reaction, 2400);
+    if (isOnline && onSendChatMessage) {
+      Promise.resolve(onSendChatMessage(reaction)).catch(() => {});
+    }
   };
 
   const handleRestart = () => {
@@ -1142,6 +1187,20 @@ export function GameBoardScreen({
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => toggleChat(true)}
+              aria-label="Open room chat"
+              title="Message everyone in room"
+              className="relative inline-flex items-center justify-center w-10 h-10 rounded-full bg-light-primary text-white border-2 border-light-surface-container-lowest shadow-[0_2px_0_0_rgba(0,0,0,0.4)] hover:brightness-110 active:translate-y-[1px] transition cursor-pointer"
+            >
+              <MessageSquare className="w-4 h-4" aria-hidden="true" />
+              {unreadChatCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-seat-red text-white font-mono text-[10px] font-bold flex items-center justify-center leading-none border border-white">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowVoiceSheet(true)}
               aria-label="Voice clarity settings"
               title="Voice clarity settings"
@@ -1542,6 +1601,17 @@ export function GameBoardScreen({
           modeTitle: MODE_LABELS[room.mode].title,
           hostHandle: activeSeats.find((s) => s.isHost)?.handle,
         }}
+      />
+
+      {/* Real-time Room Chat Sheet */}
+      <GameChatSheet
+        open={showChatSheet}
+        onClose={() => toggleChat(false)}
+        roomCode={room.code}
+        myUid={myUid}
+        mySeat={mySeat}
+        messages={chatMessages}
+        onSendMessage={(text) => onSendChatMessage?.(text)}
       />
 
       {/* Game Over / Victory Modal */}

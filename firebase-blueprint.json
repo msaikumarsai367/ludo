@@ -362,6 +362,46 @@
         }
       },
       "required": ["fromUid", "toUid", "type", "payload", "createdAt"]
+    },
+    "RoomMessage": {
+      "title": "RoomMessage",
+      "description": "Real-time in-game chat message sent by a seated member and visible to everyone in the room.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the sender.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Sender display name.",
+          "maxLength": 40
+        },
+        "senderHandle": {
+          "type": "string",
+          "description": "Sender @handle.",
+          "maxLength": 24
+        },
+        "senderSeat": {
+          "type": "string",
+          "enum": ["blue", "red", "green", "amber", "purple"],
+          "description": "Seat color of the sender."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text visible to all room members.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was sent."
+        }
+      },
+      "required": ["senderUid", "senderName", "senderHandle", "senderSeat", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -384,6 +424,10 @@
     "/rooms/{roomId}/voiceSignals/{signalId}": {
       "schema": { "$ref": "#/entities/VoiceSignal" },
       "description": "Ephemeral WebRTC audio signaling messages strictly scoped to seated room members."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomMessage" },
+      "description": "Real-time in-game chat messages visible to all seated members of the room."
     }
   }
 }
