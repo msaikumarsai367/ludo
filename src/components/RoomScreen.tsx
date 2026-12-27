@@ -11,10 +11,17 @@ import {
   UserPlus,
   Volume2,
 } from 'lucide-react';
-import { DIFFICULTY_META, DIFFICULTY_ORDER, MODE_LABELS, SEAT_META } from '../data/assets';
+import {
+  DIFFICULTY_META,
+  DIFFICULTY_ORDER,
+  formatTurnSeconds,
+  MODE_LABELS,
+  SEAT_META,
+  TURN_TIME_OPTIONS,
+} from '../data/assets';
 import type { RoomChatMessage } from '../game/roomChatService';
 import type { MicStatus } from '../game/voiceEngine';
-import type { VoiceRoomSnapshot } from '../game/voiceRoomManager';
+import { voiceRoomManager, type VoiceRoomSnapshot } from '../game/voiceRoomManager';
 import type {
   GameDifficulty,
   GameMode,
@@ -194,6 +201,15 @@ export function RoomScreen({
     }));
   };
 
+  const handleTurnSeconds = (turnSeconds: number) => {
+    if (!canEditConfig) return;
+    if (isOnline && onUpdateOnlineConfig) {
+      onUpdateOnlineConfig({ turnSeconds });
+      return;
+    }
+    onUpdateRoom((prev) => ({ ...prev, turnSeconds }));
+  };
+
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-gutter-lg md:gap-gutter-xl items-start">
       {/* Left Column: Room Header & Seats */}
@@ -294,6 +310,18 @@ export function RoomScreen({
                   Tap to Hear Room
                 </button>
               )}
+              {isOnline &&
+                voiceSnap &&
+                voiceSnap.totalRemotePeers > 0 &&
+                voiceSnap.connectedPeerUids.length < voiceSnap.totalRemotePeers && (
+                  <button
+                    type="button"
+                    onClick={() => voiceRoomManager.reconnectAll()}
+                    className="font-label text-label-sm px-3 py-1 rounded-full bg-seat-amber text-white border border-seat-amber cursor-pointer"
+                  >
+                    Reconnect Voice
+                  </button>
+                )}
               <button
                 type="button"
                 onClick={onToggleLiveMic}
@@ -581,6 +609,38 @@ export function RoomScreen({
                     }`}
                   >
                     {meta.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className={`flex flex-col gap-gutter-xs pt-gutter-sm border-t border-light-outline-variant ${!canEditConfig ? 'opacity-70' : ''}`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-label text-label-sm text-light-on-surface-variant">Dice Turn Time</span>
+              <span className="font-mono text-[11px] text-light-primary font-semibold tabular-nums">
+                {formatTurnSeconds(room.turnSeconds)}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1 p-1 rounded-full bg-light-surface-container border border-light-outline-variant">
+              {TURN_TIME_OPTIONS.map((sec) => {
+                const active = room.turnSeconds === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={!canEditConfig}
+                    aria-pressed={active}
+                    onClick={() => handleTurnSeconds(sec)}
+                    className={`min-h-[34px] px-1 rounded-full font-mono text-[12px] font-semibold transition-colors whitespace-nowrap ${
+                      canEditConfig ? 'cursor-pointer' : 'cursor-default'
+                    } ${
+                      active
+                        ? 'bg-light-primary text-white shadow-[0_1px_0_0_rgba(0,0,0,0.2)]'
+                        : 'text-light-on-surface-variant hover:text-light-on-surface'
+                    }`}
+                  >
+                    {formatTurnSeconds(sec)}
                   </button>
                 );
               })}

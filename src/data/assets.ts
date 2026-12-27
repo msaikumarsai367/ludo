@@ -74,21 +74,29 @@ export const SEAT_META: Record<
   },
 };
 
+export const TURN_TIME_OPTIONS = [30, 60, 90, 120] as const;
+
+export function formatTurnSeconds(sec: number): string {
+  if (sec >= 120) return '2m';
+  if (sec === 60) return '1m';
+  return `${sec}s`;
+}
+
 export const MODE_LABELS: Record<GameMode, { title: string; subtitle: string; turnSeconds: number }> = {
   classic: {
     title: 'Classic',
     subtitle: 'Talk before rolling · 4 tokens home',
-    turnSeconds: 20,
+    turnSeconds: 60,
   },
   '2v2': {
     title: '2v2 Team Voice',
     subtitle: 'Blue + Green vs Red + Amber · Shared win',
-    turnSeconds: 15,
+    turnSeconds: 60,
   },
   quick: {
     title: 'Quick Rush',
-    subtitle: 'First 2 tokens home wins · 15s turns',
-    turnSeconds: 15,
+    subtitle: 'First 2 tokens home wins · 30s turns',
+    turnSeconds: 30,
   },
 };
 
@@ -108,8 +116,8 @@ export const DIFFICULTY_META: Record<
 > = {
   easy: {
     label: 'Easy',
-    shortHint: 'Relaxed pace · 20s turns',
-    turnSeconds: 20,
+    shortHint: 'Relaxed pace · 90s turns',
+    turnSeconds: 90,
     botRollMs: 850,
     botMoveMs: 620,
     activeClass: 'bg-voice-live text-white shadow-[0_1px_0_0_rgba(0,0,0,0.2)]',
@@ -117,8 +125,8 @@ export const DIFFICULTY_META: Record<
   },
   medium: {
     label: 'Medium',
-    shortHint: 'Balanced play · 20s turns',
-    turnSeconds: 20,
+    shortHint: 'Balanced play · 60s turns',
+    turnSeconds: 60,
     botRollMs: 620,
     botMoveMs: 460,
     activeClass: 'bg-seat-amber text-white shadow-[0_1px_0_0_rgba(0,0,0,0.2)]',
@@ -126,8 +134,8 @@ export const DIFFICULTY_META: Record<
   },
   hard: {
     label: 'Hard',
-    shortHint: 'Smart bots · 15s turns',
-    turnSeconds: 15,
+    shortHint: 'Smart bots · 30s turns',
+    turnSeconds: 30,
     botRollMs: 460,
     botMoveMs: 340,
     activeClass: 'bg-seat-red text-white shadow-[0_1px_0_0_rgba(0,0,0,0.2)]',
@@ -140,7 +148,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   noiseSuppression: true,
   echoCancellation: true,
   autoGain: true,
-  outputVolume: 85,
+  outputVolume: 100,
 };
 
 export const DEFAULT_SEATS: PlayerSeat[] = [

@@ -104,7 +104,7 @@ service cloud.firestore {
         && data.mode in ['classic', '2v2', 'quick']
         && (data.playerCount == 4 || data.playerCount == 5)
         && data.voiceMode in ['open', 'ptt']
-        && data.turnSeconds is number && data.turnSeconds >= 10 && data.turnSeconds <= 60
+        && data.turnSeconds is number && data.turnSeconds >= 10 && data.turnSeconds <= 120
         && (!('difficulty' in data) || data.difficulty in ['easy', 'medium', 'hard'])
         && data.currentTurn in ['blue', 'red', 'green', 'amber', 'purple']
         && data.diceValue is number && data.diceValue >= 1 && data.diceValue <= 6

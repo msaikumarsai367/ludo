@@ -178,13 +178,15 @@ export async function createOnlineRoom(params: {
   playerCount: PlayerCount;
   voiceMode: VoiceMode;
   difficulty: GameDifficulty;
+  turnSeconds?: number;
   host: UserProfile;
 }): Promise<OnlineRoomDoc> {
   const code = sanitizeRoomCode(params.code);
   const effectiveMode: GameMode =
     params.playerCount === 5 && params.mode === '2v2' ? 'classic' : params.mode;
   const path = `rooms/${code}`;
-  const turnSeconds = params.difficulty === 'hard' ? 15 : 20;
+  const rawSec = params.turnSeconds ?? DIFFICULTY_META[params.difficulty].turnSeconds;
+  const turnSeconds = Math.min(120, Math.max(15, Math.round(rawSec)));
 
   const seats: Record<string, OnlineSeatDoc> = {
     blue: {
@@ -329,12 +331,29 @@ export async function updateOnlineDifficulty(
   difficulty: GameDifficulty
 ): Promise<void> {
   const path = `rooms/${code}`;
-  const turnSeconds = difficulty === 'hard' ? 15 : 20;
+  const turnSeconds = DIFFICULTY_META[difficulty].turnSeconds;
   try {
     await updateDoc(doc(db, 'rooms', code), {
       difficulty,
       turnSeconds,
-      lastEvent: `Turn clock set to ${turnSeconds}s (${DIFFICULTY_META[difficulty].label})`,
+      lastEvent: `Turn clock set to ${turnSeconds >= 120 ? '2m' : `${turnSeconds}s`} (${DIFFICULTY_META[difficulty].label})`,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateOnlineTurnSeconds(
+  code: string,
+  turnSeconds: number
+): Promise<void> {
+  const path = `rooms/${code}`;
+  const clamped = Math.min(120, Math.max(15, Math.round(turnSeconds)));
+  try {
+    await updateDoc(doc(db, 'rooms', code), {
+      turnSeconds: clamped,
+      lastEvent: `Dice time set to ${clamped >= 120 ? '2m' : clamped === 60 ? '1m' : `${clamped}s`}`,
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
@@ -359,7 +378,7 @@ export async function startOnlineMatch(roomDoc: OnlineRoomDoc): Promise<void> {
   }
 
   const firstTurn: SeatColor = humanSeats[0] ?? 'blue';
-  const turnSeconds = roomDoc.turnSeconds >= 10 && roomDoc.turnSeconds <= 25 ? roomDoc.turnSeconds : 20;
+  const turnSeconds = roomDoc.turnSeconds >= 15 && roomDoc.turnSeconds <= 120 ? roomDoc.turnSeconds : 60;
   const turnDeadline = Date.now() + turnSeconds * 1000;
 
   try {
@@ -444,7 +463,7 @@ export async function passOfflineTurn(params: {
   const { roomDoc, timedOutSeat, timedOutName, nextLives, nextAbsent, nextTurn, winnerSeat } = params;
   const remaining = nextLives[timedOutSeat] ?? 0;
   const path = `rooms/${roomDoc.code}`;
-  const turnSeconds = roomDoc.turnSeconds >= 10 && roomDoc.turnSeconds <= 25 ? roomDoc.turnSeconds : 20;
+  const turnSeconds = roomDoc.turnSeconds >= 15 && roomDoc.turnSeconds <= 120 ? roomDoc.turnSeconds : 60;
 
   const lastEvent = winnerSeat
     ? `${timedOutName} ran out of lives — ${winnerSeat} wins!`

@@ -16,8 +16,19 @@ import {
   Trophy,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import { ASSETS, BOT_LINES, DIFFICULTY_META, DIFFICULTY_ORDER, MODE_LABELS, QUICK_REACTIONS, SEAT_META } from '../data/assets';
+import {
+  ASSETS,
+  BOT_LINES,
+  DIFFICULTY_META,
+  DIFFICULTY_ORDER,
+  formatTurnSeconds,
+  MODE_LABELS,
+  QUICK_REACTIONS,
+  SEAT_META,
+  TURN_TIME_OPTIONS,
+} from '../data/assets';
 import {
   chooseBestBotMove,
   cloneTokens,
@@ -99,6 +110,7 @@ interface GameBoardScreenProps {
   onPlayAgainNewRoom?: () => void;
   onRecordOutcome?: (didWin: boolean) => void;
   onChangeDifficulty?: (difficulty: GameDifficulty) => void;
+  onChangeTurnSeconds?: (turnSeconds: number) => void;
   onLeave: () => void;
   onBackToRoom: () => void;
 }
@@ -134,6 +146,7 @@ export function GameBoardScreen({
   onPlayAgainNewRoom,
   onRecordOutcome,
   onChangeDifficulty,
+  onChangeTurnSeconds,
   onLeave,
   onBackToRoom,
 }: GameBoardScreenProps) {
@@ -198,6 +211,7 @@ export function GameBoardScreen({
       : 'Your turn — roll the dice!'
   );
   const [activeBubble, setActiveBubble] = useState<{ seat: SeatColor; text: string } | null>(null);
+  const [popupMessage, setPopupMessage] = useState<RoomChatMessage | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
   const [speakingSeat, setSpeakingSeat] = useState<SeatColor | null>(null);
   const [grassFailed, setGrassFailed] = useState(false);
@@ -273,11 +287,17 @@ export function GameBoardScreen({
     if (latest.id !== lastSeenChatIdRef.current) {
       lastSeenChatIdRef.current = latest.id;
       const isMine = myUid ? latest.senderUid === myUid : latest.senderSeat === mySeat;
-      showBubble(latest.senderSeat, latest.text, 4000);
+      showBubble(latest.senderSeat, latest.text, 4500);
       setToastText(isMine ? `You: ${latest.text}` : `${latest.senderHandle}: ${latest.text}`);
+      if (!showChatSheet) {
+        setPopupMessage(latest);
+        schedule(() => {
+          setPopupMessage((prev) => (prev?.id === latest.id ? null : prev));
+        }, 4800);
+      }
       if (!isMine) sound.click();
     }
-  }, [chatMessages, mySeat, myUid, showBubble]);
+  }, [chatMessages, mySeat, myUid, showBubble, showChatSheet, schedule]);
 
   const handleToggleSeatMute = (seatColor: SeatColor) => {
     const target = room.seats.find((s) => s.seat === seatColor);
@@ -841,7 +861,9 @@ export function GameBoardScreen({
   };
 
   const isMyTurn = game.currentTurn === mySeat;
-  const formattedTimer = `00:${String(turnTimer).padStart(2, '0')}`;
+  const formattedTimer = `${String(Math.floor(turnTimer / 60)).padStart(2, '0')}:${String(
+    turnTimer % 60
+  ).padStart(2, '0')}`;
 
   const trackCells4P = useMemo(() => {
     const cells: Array<{ r: number; c: number }> = [];
@@ -1238,86 +1260,222 @@ export function GameBoardScreen({
           </div>
         </header>
 
-        {/* Compact Difficulty Selector + Audio Unlock Banner */}
-        <div className="flex items-center justify-center gap-2 flex-wrap">
-          {!isOnline || isHost ? (
-            <div
-              className="inline-flex items-center gap-1 p-0.5 rounded-full bg-dark-surface-container-high/90 border border-light-secondary-container/80 shadow-[0_2px_0_0_rgba(0,0,0,0.3)]"
-              role="group"
-              aria-label="Match difficulty"
-            >
-              {DIFFICULTY_ORDER.map((level) => {
-                const meta = DIFFICULTY_META[level];
-                const active = room.difficulty === level;
-                return (
-                  <button
-                    key={level}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      if (room.difficulty === level) return;
-                      sound.click(true);
-                      onChangeDifficulty?.(level);
-                      setTurnTimer(meta.turnSeconds);
-                      setToastText(`Turn clock: ${meta.turnSeconds}s (${meta.label})`);
-                    }}
-                    className={`min-h-[28px] px-3 rounded-full font-label text-[11px] transition-colors whitespace-nowrap cursor-pointer ${
-                      active
-                        ? meta.activeClass
-                        : 'text-dark-on-surface/80 hover:text-dark-on-surface'
-                    }`}
-                  >
-                    {meta.label}
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <span
-              className={`px-3 py-1 rounded-full border font-label text-[11px] ${DIFFICULTY_META[room.difficulty].badgeClass}`}
-            >
-              {DIFFICULTY_META[room.difficulty].label} · {room.turnSeconds}s turns
-            </span>
-          )}
-          {isOnline && voiceSnap?.audioBlocked && (
-            <button
-              type="button"
-              onClick={() => voiceRoomManager.unlockAudio()}
-              className="px-3 py-1 rounded-full bg-voice-live text-white border border-white font-label text-[11px] cursor-pointer animate-pulse"
-            >
-              Tap to Hear Room
-            </button>
-          )}
-          {isOnline && micStatus !== 'live' && (
-            <button
-              type="button"
-              onClick={() => {
-                handleMicToggle().catch(() => {});
-              }}
-              className="px-3 py-1 rounded-full bg-seat-red text-white border border-white font-label text-[11px] cursor-pointer flex items-center gap-1"
-            >
-              <MicOff className="w-3 h-3" aria-hidden="true" />
-              <span>{micStatus === 'denied' || micStatus === 'fallback' ? 'Retry Mic' : 'Enable Mic'}</span>
-            </button>
-          )}
-          {isOnline &&
-            micStatus === 'live' &&
-            voiceSnap &&
-            voiceSnap.totalRemotePeers > 0 &&
-            voiceSnap.connectedPeerUids.length === 0 && (
+        {/* Compact Difficulty + 30s-2m Dice Time Selector + Team Voice Controls */}
+        <div className="flex flex-col items-center gap-1.5">
+          <div className="flex items-center justify-center gap-1.5 flex-wrap">
+            {!isOnline || isHost ? (
+              <>
+                <div
+                  className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-dark-surface-container-high/90 border border-light-secondary-container/80 shadow-[0_2px_0_0_rgba(0,0,0,0.3)]"
+                  role="group"
+                  aria-label="Match difficulty"
+                >
+                  {DIFFICULTY_ORDER.map((level) => {
+                    const meta = DIFFICULTY_META[level];
+                    const active = room.difficulty === level;
+                    return (
+                      <button
+                        key={level}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (room.difficulty === level) return;
+                          sound.click(true);
+                          onChangeDifficulty?.(level);
+                          setTurnTimer(meta.turnSeconds);
+                          setToastText(`Turn clock: ${formatTurnSeconds(meta.turnSeconds)} (${meta.label})`);
+                        }}
+                        className={`min-h-[26px] px-2.5 rounded-full font-label text-[11px] transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? meta.activeClass
+                            : 'text-dark-on-surface/80 hover:text-dark-on-surface'
+                        }`}
+                      >
+                        {meta.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-dark-surface-container-high/90 border border-light-secondary-container/80 shadow-[0_2px_0_0_rgba(0,0,0,0.3)]"
+                  role="group"
+                  aria-label="Dice turn time"
+                >
+                  {TURN_TIME_OPTIONS.map((sec) => {
+                    const active = room.turnSeconds === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (room.turnSeconds === sec) return;
+                          sound.click(true);
+                          onChangeTurnSeconds?.(sec);
+                          setTurnTimer(sec);
+                          setToastText(`Dice time: ${formatTurnSeconds(sec)}`);
+                        }}
+                        className={`min-h-[26px] px-2 rounded-full font-mono text-[10px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'bg-light-primary text-white'
+                            : 'text-dark-on-surface/80 hover:text-dark-on-surface'
+                        }`}
+                      >
+                        {formatTurnSeconds(sec)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <span
+                className={`px-3 py-1 rounded-full border font-label text-[11px] ${DIFFICULTY_META[room.difficulty].badgeClass}`}
+              >
+                {DIFFICULTY_META[room.difficulty].label} · {formatTurnSeconds(room.turnSeconds)} turns
+              </span>
+            )}
+            {isOnline && voiceSnap?.audioBlocked && (
               <button
                 type="button"
-                onClick={() => voiceRoomManager.reconnectAll()}
-                className="px-3 py-1 rounded-full bg-seat-amber text-dark-surface border border-white font-label text-[11px] cursor-pointer"
+                onClick={() => voiceRoomManager.unlockAudio()}
+                className="px-3 py-1 rounded-full bg-voice-live text-white border border-white font-label text-[11px] cursor-pointer animate-pulse"
               >
-                Reconnect Voice
+                Tap to Hear Room
               </button>
             )}
+            {isOnline && micStatus !== 'live' && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleMicToggle().catch(() => {});
+                }}
+                className="px-3 py-1 rounded-full bg-seat-red text-white border border-white font-label text-[11px] cursor-pointer flex items-center gap-1"
+              >
+                <MicOff className="w-3 h-3" aria-hidden="true" />
+                <span>{micStatus === 'denied' || micStatus === 'fallback' ? 'Retry Mic' : 'Enable Mic'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* One-Tap Team Voice Strip (online mode) */}
+          {isOnline && (
+            <div className="w-full flex items-center justify-center gap-1.5 flex-wrap">
+              {activeSeats
+                .filter((s) => !s.isEmpty && !onlineDoc?.absentSeats?.[s.seat])
+                .map((s) => {
+                  const uid = onlineDoc?.seats?.[s.seat]?.uid;
+                  const isMe = s.seat === mySeat;
+                  const connected = isMe
+                    ? micStatus === 'live'
+                    : !!uid && !!voiceSnap?.connectedPeerUids.includes(uid);
+                  const speaking = isMe
+                    ? micStatus === 'live' && !isMicMuted && micLevel > 0.1
+                    : !!uid && !!voiceSnap?.speakingPeerUids.includes(uid) && !s.isMuted;
+                  const muted = isMe ? isMicMuted || micStatus !== 'live' : s.isMuted;
+                  return (
+                    <button
+                      key={s.seat}
+                      type="button"
+                      onClick={() => {
+                        if (isMe) handleMicToggle().catch(() => {});
+                        else handleToggleSeatMute(s.seat);
+                      }}
+                      title={muted ? `Unmute ${s.name}` : `Mute ${s.name}`}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-label transition cursor-pointer ${
+                        speaking
+                          ? 'bg-voice-live text-white border-white scale-105'
+                          : muted
+                          ? 'bg-dark-surface-container-high/85 text-dark-on-surface-variant border-dark-outline'
+                          : connected
+                          ? 'bg-dark-surface-container-high/95 text-white border-voice-live'
+                          : 'bg-dark-surface-container-high/85 text-amber-200 border-amber-400/70'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          speaking
+                            ? 'bg-white animate-pulse'
+                            : muted
+                            ? 'bg-red-400'
+                            : connected
+                            ? 'bg-voice-live'
+                            : 'bg-amber-400 animate-pulse'
+                        }`}
+                      />
+                      <span className="max-w-[68px] truncate">{isMe ? 'You' : s.name}</span>
+                      {muted ? (
+                        <MicOff className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Mic className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      )}
+                    </button>
+                  );
+                })}
+              {voiceSnap &&
+                voiceSnap.totalRemotePeers > 0 &&
+                voiceSnap.connectedPeerUids.length < voiceSnap.totalRemotePeers && (
+                  <button
+                    type="button"
+                    onClick={() => voiceRoomManager.reconnectAll()}
+                    className="px-2 py-0.5 rounded-full bg-seat-amber text-dark-surface border border-white font-label text-[10px] cursor-pointer"
+                  >
+                    Reconnect
+                  </button>
+                )}
+            </div>
+          )}
         </div>
         {isOnline && (micError || voiceSnap?.error) && (
           <p className="text-center font-label text-[11px] text-white bg-seat-red/90 px-3 py-1 rounded-full mx-auto max-w-full truncate">
             {micError || voiceSnap?.error}
           </p>
+        )}
+
+        {/* Pop-up On-Screen Chat Message Notification */}
+        {popupMessage && !showChatSheet && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed top-[calc(env(safe-area-inset-top)+3.75rem)] left-1/2 -translate-x-1/2 z-40 w-[calc(100%-24px)] max-w-[400px] animate-toast-pop"
+          >
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-2xl bg-light-surface-container-lowest/98 text-light-on-surface border-2 border-light-primary shadow-[0_8px_24px_rgba(0,0,0,0.35)]">
+              <button
+                type="button"
+                onClick={() => {
+                  setPopupMessage(null);
+                  toggleChat(true);
+                }}
+                className="flex-1 flex items-center gap-2.5 text-left min-w-0 cursor-pointer"
+              >
+                <span
+                  className={`w-8 h-8 rounded-full ${SEAT_META[popupMessage.senderSeat].bgClass} text-white font-display text-[13px] flex items-center justify-center shrink-0 border border-white shadow-sm`}
+                >
+                  {(popupMessage.senderName || 'P').slice(0, 1).toUpperCase()}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-label text-[11px] text-light-primary truncate">
+                      {popupMessage.senderUid === myUid ? 'You' : popupMessage.senderHandle}
+                    </span>
+                    <span className="font-label text-[10px] text-light-on-surface-variant">
+                      · Tap to reply
+                    </span>
+                  </div>
+                  <p className="font-body text-[14px] font-semibold text-light-on-surface leading-snug break-words line-clamp-2">
+                    {popupMessage.text}
+                  </p>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPopupMessage(null)}
+                aria-label="Dismiss message popup"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-light-on-surface-variant hover:bg-light-surface-container shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Main Board Area */}

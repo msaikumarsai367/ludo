@@ -197,7 +197,7 @@
         },
         "turnSeconds": {
           "type": "number",
-          "description": "Turn timer limit in seconds."
+          "description": "Turn timer limit in seconds (15 to 120 / 2 minutes)."
         },
         "difficulty": {
           "type": "string",

@@ -30,6 +30,7 @@ import {
   subscribeOnlineRoom,
   updateOnlineDifficulty,
   updateOnlineRoomConfig,
+  updateOnlineTurnSeconds,
   type OnlineRoomDoc,
 } from './game/onlineRoomService';
 import {
@@ -70,7 +71,7 @@ function createLocalRoom(
     playerCount,
     voiceMode,
     difficulty,
-    turnSeconds: difficulty === 'hard' ? 15 : 20,
+    turnSeconds: DIFFICULTY_META[difficulty].turnSeconds,
     seats: DEFAULT_SEATS.map((s) => ({
       ...s,
       isEmpty: fillAllSeats ? false : s.isEmpty,
@@ -629,7 +630,7 @@ export default function App() {
 
   const handleChangeDifficultyLive = async (next: GameDifficulty) => {
     handleDifficultySelect(next);
-    const nextSeconds = next === 'hard' ? 15 : 20;
+    const nextSeconds = DIFFICULTY_META[next].turnSeconds;
     setRoom((prev) => ({
       ...prev,
       difficulty: next,
@@ -638,6 +639,19 @@ export default function App() {
     if (onlineDoc && isHost) {
       await updateOnlineDifficulty(onlineDoc.code, next).catch((err) =>
         console.warn('Could not update match difficulty:', err)
+      );
+    }
+  };
+
+  const handleChangeTurnSecondsLive = async (nextSeconds: number) => {
+    const clamped = Math.min(120, Math.max(15, Math.round(nextSeconds)));
+    setRoom((prev) => ({
+      ...prev,
+      turnSeconds: clamped,
+    }));
+    if (onlineDoc && isHost) {
+      await updateOnlineTurnSeconds(onlineDoc.code, clamped).catch((err) =>
+        console.warn('Could not update dice time:', err)
       );
     }
   };
@@ -748,6 +762,9 @@ export default function App() {
           onRecordOutcome={handleRecordOutcome}
           onChangeDifficulty={(next) => {
             handleChangeDifficultyLive(next).catch(() => {});
+          }}
+          onChangeTurnSeconds={(sec) => {
+            handleChangeTurnSecondsLive(sec).catch(() => {});
           }}
           onLeave={() => navigate('home')}
           onBackToRoom={() => navigate(onlineDoc ? 'home' : 'room')}
